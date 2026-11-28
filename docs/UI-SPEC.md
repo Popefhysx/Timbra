@@ -125,6 +125,7 @@ export one audio file.
 - **Clip right-click menu:**
   - Split at Playhead · Delete Clip · Remove Fades (only if it has fades)
   - Clean Up Voice · Remove Hiss & Hum · Make Louder · Remove Silence
+  - Split Stems: Vocals + Music · Split Stems: Vocals, Drums, Bass, Other
   - Custom Clean Up… · Remove Silence Options… · Undo All Clean-Up (only if cleaned)
 
 ### 4.4 Master panel (right)

@@ -57,9 +57,16 @@ components:
     does: DeepFilterNet 3 keeps the voice and removes any noise, into a new file; original kept
     status: live
     note: Runs the bundled deep-filter CLI (Contents/MacOS) as a subprocess. Missing helper = feature off, not a crash.
+  - id: stems
+    name: Split Stems
+    kind: pipeline
+    does: Demucs (htdemucs 4-source) splits a clip into Vocals + Music or 4 stems on new tracks; original track muted
+    status: live
+    note: Bundled recorder-stems CLI (demucs.cpp + Accelerate, built by build.sh) and htdemucs-4s.bin in Resources. 44.1 kHz in and out, resampled from/to 48 kHz. CPU only, about 2–3x real time.
 
 dependencies:
   - {name: DeepFilterNet v0.5.6 deep-filter CLI, kind: model, tier: primary, used_by: [voiceclean]}
+  - {name: Demucs htdemucs 4-source via demucs.cpp, kind: model, tier: primary, used_by: [stems]}
 
 flows:
   - {from: input, to: session, label: takes + peaks}
@@ -67,6 +74,7 @@ flows:
   - {from: playback, to: export, label: same strip code}
   - {from: session, to: denoise, label: clip file}
   - {from: session, to: voiceclean, label: clip file}
+  - {from: session, to: stems, label: clip region}
   - {from: recovery, to: session, label: recovered takes on launch}
 ```
 

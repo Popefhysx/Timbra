@@ -70,6 +70,11 @@ struct RecorderApp: App {
                 Button("Remove Silence") { session.selection.map { session.removeSilenceAutomatically($0) } }
                     .keyboardShortcut("s", modifiers: [.command, .option]).disabled(session.selection == nil)
                 Divider()
+                Button("Split Stems: Vocals + Music") { session.selection.map { session.splitStems($0, .vocalsAndMusic) } }
+                    .keyboardShortcut("k", modifiers: [.command, .option]).disabled(session.selection == nil)
+                Button("Split Stems: Vocals, Drums, Bass, Other") { session.selection.map { session.splitStems($0, .four) } }
+                    .disabled(session.selection == nil)
+                Divider()
                 Button("Custom Clean Up…") { session.processTarget = session.selection }
                     .keyboardShortcut("e", modifiers: [.command, .option]).disabled(session.selection == nil)
                 Button("Remove Silence Options…") { session.silenceTarget = session.selection }

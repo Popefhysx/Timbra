@@ -338,6 +338,10 @@ struct ClipView: View {
             }
             Button("Remove Silence") { session.selection = ref; session.removeSilenceAutomatically(ref) }
             Divider()
+            ForEach(Stems.Mode.allCases, id: \.self) { mode in
+                Button(mode.title) { session.selection = ref; session.splitStems(ref, mode) }
+            }
+            Divider()
             Button("Custom Clean Up…") { session.selection = ref; session.processTarget = ref }
             Button("Remove Silence Options…") { session.selection = ref; session.silenceTarget = ref }
             if clip.originalFile != nil { Button("Undo All Clean-Up") { session.removeProcessing(ref) } }

@@ -19,6 +19,9 @@ them, and export a WAV or M4A. A smaller Studio One, built for one person with o
   any noise behind it. Enhance voice (EQ polish, compression, leveling) and clip volume (normalize or
   gain through a limiter) follow in the same Clean Up & Enhance window. All of it works from the
   original recording, which is always kept.
+- **Split Stems:** right-click a clip › Split Stems separates it with Meta's Demucs model, offline,
+  into Vocals + Music or Vocals, Drums, Bass and Other, each on a new track lined up with the clip
+  (the original track is muted). About 2–3 minutes per minute of audio on an M-series Mac.
 - **Keys:** Space play/pause, Return back to the start (also mid-take), ⇧Return to the end, ← / → 5 s,
   R record, I listen (the headphones button: hear your input live), ⇧I input on/off, L loop, K metronome, G snap, S split, Delete. All changeable in
   Keyboard Shortcuts (⌘,).
@@ -29,7 +32,8 @@ them, and export a WAV or M4A. A smaller Studio One, built for one person with o
 
 Needs macOS 15+ on Apple silicon and Xcode's command-line tools (Swift 5.10+). The first build
 downloads DeepFilterNet's `deep-filter` tool (28 MB, checked by SHA-256) into `Vendor/` for Voice
-Clean. Offline, the app still builds without it. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Clean, plus demucs.cpp, Eigen and the Demucs model (84 MB, SHA-256 checked) for Split Stems, and
+builds the stem separator with clang. Offline, the app still builds without them. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ```sh
 ./build.sh              # builds build.noindex/Recorder.app

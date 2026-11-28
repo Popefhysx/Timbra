@@ -221,6 +221,18 @@ Non-destructive auto-edit (`SilenceRemoval.swift`). It reads the waveform peaks 
 - **"Close the gaps":** moves every clip on the track earlier by the total silence removed before it.
 - **Undo:** it is a single undo step.
 
+### Split Stems (Demucs)
+
+Right-click a clip › Split Stems: Vocals + Music (Music = drums + bass + other) or Vocals, Drums, Bass,
+Other. Each stem goes on a new track inserted under the clip's track, with one clip at the same start
+and length (same fades, the track's volume and pan); the original track is muted; one undo step.
+Engine: demucs.cpp (MIT, plain C++ with Eigen, builds on Windows with MSVC or clang) running
+`ggml-model-htdemucs-4s-f16.bin`, which works at **44.1 kHz stereo**: convert the clip region there,
+separate, convert each stem back to 48 kHz, cut or pad to the clip's exact length, write 24-bit stereo.
+Recorder's wrapper is `Tools/stems/recorder_stems.cpp` (raw float in, raw float per source out,
+progress lines on stdout); the same file compiles on Windows. Use about half the performance cores as
+workers and keep the BLAS single-threaded, or the workers fight each other.
+
 ### Master plugins and Also Send To
 
 - **Master plugins:** up to 6 effects between the master mix and the output, in order, each with

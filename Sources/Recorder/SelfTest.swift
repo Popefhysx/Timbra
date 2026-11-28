@@ -738,6 +738,34 @@ enum SelfTest {
         let quick = onMain { (session.clip(quickRef)?.processing, session.problem) }
         check(quick.0?.noise == .denoise && quick.0?.volume == .normalize && quick.1 == nil,
               "one-click Remove Hiss & Hum then Make Louder stack on the clip (\(quick.0?.summary ?? "none"))")
+        // Split Stems: the noisy clip becomes Vocals + Music tracks under its track, lined up, the
+        // exact length, 48 kHz stereo; the original track is muted; one undo removes it all.
+        if Stems.tool != nil {
+            let before = onMain { session.project.tracks.count }
+            let sourceTrack = onMain { session.project.tracks[0].name }
+            let wasMuted = onMain { session.project.tracks[0].mute }
+            onMain { session.splitStems(quickRef, .vocalsAndMusic) }
+            Thread.sleep(forTimeInterval: 0.1)
+            for _ in 0..<1800 where onMain({ session.processProgress != nil }) { Thread.sleep(forTimeInterval: 0.1) }
+            let split = onMain { () -> (tracks: [Track], muted: Bool, problem: String?) in
+                (Array(session.project.tracks.dropFirst().prefix(2)), session.project.tracks[0].mute, session.problem)
+            }
+            var stemsOK = split.tracks.count == 2 && onMain({ session.project.tracks.count }) == before + 2 && split.muted
+                && split.tracks.map(\.name) == ["\(sourceTrack) Vocals", "\(sourceTrack) Music"]
+            var detail = split.problem ?? ""
+            for t in split.tracks {
+                guard let c = t.clips.first, let f = try? AVAudioFile(forReading: folder.appendingPathComponent("Audio").appendingPathComponent(c.file)) else { stemsOK = false; continue }
+                let frames = Double(f.length)
+                stemsOK = stemsOK && c.start == 80 && abs(frames - 4 * Formats.rate) < 2 && f.fileFormat.sampleRate == Formats.rate && f.fileFormat.channelCount == 2
+                detail += String(format: " %@ %.0f frames", t.name, frames)
+            }
+            check(stemsOK, "Split Stems makes Vocals + Music tracks lined up with the clip, and mutes the original (\(detail))")
+            onMain { session.undo() }
+            check(onMain { session.project.tracks.count == before && session.project.tracks[0].mute == wasMuted }, "undo removes the stem tracks")
+            onMain { session.problem = nil }
+        } else {
+            log("skip Split Stems: the separator isn't bundled")
+        }
         onMain { session.project.tracks[0].clips.removeAll { $0.id == quickRef.clip } }
         let autoRef: ClipRef = onMain {
             let c = Clip(file: "phrases.wav", fileLength: 6, start: 90, duration: 6)

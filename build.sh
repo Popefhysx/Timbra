@@ -23,6 +23,49 @@ if [[ ! -x $dfn && "$(uname -m)" == arm64 ]]; then
     fi
 fi
 
+# Split Stems runs Meta's Demucs (htdemucs, 4 sources) through demucs.cpp (MIT), built here
+# into one small tool against Apple's Accelerate. Sources and model weights (84 MB) are fetched
+# once into Vendor/ at pinned versions; the weights are checked against a known SHA-256.
+# Without them the app still builds; Split Stems then says it isn't installed.
+stems=Vendor/recorder-stems
+stems_model=Vendor/models/ggml-model-htdemucs-4s-f16.bin
+stems_model_sha=72b17c42d308982ddb5069bc3bf48b81a5aac4cb6516e4366c0fa7cef6df0064
+demucs_commit=4edae497a114de1ccb17ac9b4a2b8fc0144714d7
+eigen_commit=dd8c71e62852b2fe429edb6682ac91fd1c578a26
+if [[ "$(uname -m)" == arm64 ]]; then
+    if [[ ! -f Vendor/demucs.cpp/src/model.hpp ]]; then
+        echo "Downloading demucs.cpp for Split Stems (2 MB, once)..."
+        rm -rf Vendor/demucs.cpp
+        git clone -q https://github.com/sevagh/demucs.cpp.git Vendor/demucs.cpp && git -C Vendor/demucs.cpp checkout -q $demucs_commit || rm -rf Vendor/demucs.cpp
+    fi
+    if [[ -d Vendor/demucs.cpp && ! -f Vendor/demucs.cpp/vendor/eigen/Eigen/Core ]]; then
+        echo "Downloading Eigen (3 MB, once)..."
+        mkdir -p Vendor/demucs.cpp/vendor/eigen
+        curl -fsSL --retry 2 "https://gitlab.com/libeigen/eigen/-/archive/$eigen_commit/eigen.tar.gz" \
+            | tar -xz -C Vendor/demucs.cpp/vendor/eigen --strip-components=1 || true
+    fi
+    if [[ ! -f $stems_model ]]; then
+        echo "Downloading the Demucs model for Split Stems (84 MB, once)..."
+        mkdir -p Vendor/models
+        curl -fL --retry 2 --connect-timeout 20 --progress-bar -o "$stems_model.part" \
+            https://huggingface.co/datasets/Retrobear/demucs.cpp/resolve/main/ggml-model-htdemucs-4s-f16.bin || true
+        if [[ -f "$stems_model.part" && "$(shasum -a 256 "$stems_model.part" | cut -d' ' -f1)" == $stems_model_sha ]]; then
+            mv "$stems_model.part" "$stems_model"
+        else
+            rm -f "$stems_model.part"; echo "warning: couldn't fetch the Demucs model; building without Split Stems" >&2
+        fi
+    fi
+    if [[ -f Vendor/demucs.cpp/vendor/eigen/Eigen/Core && ( ! -x $stems || Tools/stems/recorder_stems.cpp -nt $stems ) ]]; then
+        echo "Building the stem separator (about 30 s, once)..."
+        d=Vendor/demucs.cpp
+        clang++ -std=c++17 -Ofast -mcpu=apple-m1 -fno-unsafe-math-optimizations -freciprocal-math -fno-signed-zeros \
+            -DNDEBUG -DEIGEN_USE_BLAS -w -I $d/src -I $d/cli-apps -I $d/vendor/eigen \
+            $d/src/{crosstransformer,dsp,encdec,layers,lstm,model_apply,model_inference,model_load}.cpp \
+            Tools/stems/recorder_stems.cpp -framework Accelerate -o $stems \
+            || { rm -f $stems; echo "warning: couldn't build the stem separator" >&2; }
+    fi
+fi
+
 swift build -c release
 app=build.noindex/Recorder.app   # .noindex keeps Spotlight/Launchpad from listing a second copy
 rm -rf "$app"
@@ -30,6 +73,10 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp .build/release/Recorder "$app/Contents/MacOS/Recorder"
 cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 [[ -x $dfn ]] && cp "$dfn" "$app/Contents/MacOS/deep-filter"
+if [[ -x $stems && -f $stems_model ]]; then
+    cp "$stems" "$app/Contents/MacOS/recorder-stems"
+    cp "$stems_model" "$app/Contents/Resources/htdemucs-4s.bin"
+fi
 
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -59,6 +106,7 @@ identity="Pope Local Code Signing"
 security find-identity -p codesigning | grep -q "\"$identity\"" || identity=-
 # The helper is signed first: an app's signature covers the code nested inside it.
 [[ -x "$app/Contents/MacOS/deep-filter" ]] && codesign --force --sign "$identity" "$app/Contents/MacOS/deep-filter"
+[[ -x "$app/Contents/MacOS/recorder-stems" ]] && codesign --force --sign "$identity" "$app/Contents/MacOS/recorder-stems"
 codesign --force --sign "$identity" "$app"
 echo "built $app"
 
