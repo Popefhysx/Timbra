@@ -34,10 +34,13 @@ target_sources(Timbra PRIVATE
     Source/Model.cpp
     Source/Strip.cpp
     Source/Engine.cpp
+    Source/Plugins.cpp
+    Source/SendOutput.cpp
     Source/Session.cpp
     Source/Cleanup.cpp
     Source/Stems.cpp
     Source/Dialogs.cpp
+    Source/MasterMenus.cpp
     Source/MainComponent.cpp
     Source/SelfTest.cpp)
 
@@ -47,6 +50,8 @@ target_compile_definitions(Timbra PRIVATE
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:Timbra,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:Timbra,JUCE_VERSION>"
     JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_PLUGINHOST_AU=$<BOOL:${APPLE}>
     JUCE_WASAPI=1
     JUCE_DIRECTSOUND=1
     JUCE_USE_MP3AUDIOFORMAT=1
@@ -54,6 +59,7 @@ target_compile_definitions(Timbra PRIVATE
 
 target_link_libraries(Timbra
     PRIVATE
+        juce::juce_audio_processors
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_gui_extra

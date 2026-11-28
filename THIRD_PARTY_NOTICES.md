@@ -71,3 +71,7 @@ The Windows version (`windows/`) is built with JUCE 8 (https://juce.com,
 https://github.com/juce-framework/JUCE), used under the GNU AGPLv3, which is why Timbra is licensed
 under the AGPLv3.
 
+JUCE includes the Steinberg VST3 SDK (version 3.8, MIT licence, Copyright Steinberg Media
+Technologies GmbH), which the Windows version uses to host VST3 plugins on the master output.
+VST is a trademark of Steinberg Media Technologies GmbH.
+

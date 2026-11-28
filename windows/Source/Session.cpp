@@ -46,12 +46,21 @@ Session::Session (bool openDevices)
     showInspector = settings->getBoolValue ("showInspector", true);
     inputOff = settings->getBoolValue ("inputOff", false);
 
+    auto cache = settings->getFile().getSiblingFile ("plugins.xml");
+    plugins = std::make_unique<PluginRack> (cache);
+    plugins->rate = [this] { auto r = engine.deviceRate(); return r > 0 ? r : kRate; };
+    plugins->onProblem = [this] (const juce::String& message) { tell (message); };
+    plugins->onChange = [this] { publish(); };
+    engine.onSendError = [this] (const juce::String& message) { tell ("Also Send To stopped (" + message + ")."); };
+
     newProject();
     if (openDevices)
     {
         auto saved = settings->getXmlValue ("audioDevice");
         auto error = engine.openDevices (saved.get());
         if (error.isNotEmpty()) problem = "Couldn't open the audio device: " + error;
+        setSendDevice (settings->getValue ("sendDevice"));
+        if (! cache.existsAsFile()) plugins->scan();
     }
 }
 
@@ -82,7 +91,7 @@ juce::String Session::title() const
 
 void Session::publish()
 {
-    engine.publish (proj, audioMap);
+    engine.publish (proj, audioMap, plugins->sync (PluginEntry::hosted (proj.masterPlugins)));
     sendChangeMessage();
 }
 
@@ -222,6 +231,7 @@ void Session::loadAudio (const juce::String& file)
 
 bool Session::save()
 {
+    captureMasterState();
     if (folder == juce::File())
     {
         folder = projectsRoot().getChildFile ("Untitled " + stamp());
@@ -333,11 +343,69 @@ bool Session::exportMix (const juce::File& file)
             if (all.count (c.file) == 0) all[c.file] = AudioData::load (audioFolder().getChildFile (c.file));
     auto w = makeWavWriter (file, kRate, 2);
     if (w == nullptr) { tell ("Can't write " + file.getFullPathName()); return false; }
-    bool reverb = false;
-    for (auto& t : proj.tracks) reverb = reverb || (t.reverb.enabled && proj.isAudible (t));
-    Engine::render (proj, all, 0, proj.duration() + (reverb ? 3.0 : 0.05),
-                    [&] (const juce::AudioBuffer<float>& b, int n) { w->writeFromAudioSampleBuffer (b, 0, n); });
+    auto skipped = renderMaster (all, [&] (const juce::AudioBuffer<float>& b, int n) { w->writeFromAudioSampleBuffer (b, 0, n); });
+    if (! skipped.isEmpty()) tell ("Exported without " + skipped.joinIntoString (", ") + " (couldn't load).");
     return true;
+}
+
+juce::StringArray Session::renderMaster (const AudioMap& audio, const std::function<void (const juce::AudioBuffer<float>&, int)>& sink)
+{
+    captureMasterState();
+    juce::StringArray skipped;
+    auto chain = plugins->forExport (PluginEntry::hosted (proj.masterPlugins), skipped);
+    Engine::render (proj, audio, 0, Engine::exportLength (proj, chain.get()), sink, chain.get());
+    return skipped;
+}
+
+// MARK: master plugins and Also Send To
+
+void Session::captureMasterState()
+{
+    auto hosted = PluginEntry::hosted (proj.masterPlugins);
+    if (! hosted.empty()) proj.masterPlugins = PluginEntry::replaceHosted (proj.masterPlugins, plugins->withState (hosted));
+}
+
+void Session::editPlugins (const std::function<void (std::vector<PluginEntry>&)>& change)
+{
+    captureMasterState();   // so undoing a removal brings the plugin back as it was
+    edit ([&] (Project& p)
+    {
+        auto list = PluginEntry::hosted (p.masterPlugins);
+        change (list);
+        p.masterPlugins = PluginEntry::replaceHosted (p.masterPlugins, list);
+    }, true);
+}
+
+void Session::addPlugin (const juce::PluginDescription& plugin)
+{
+    editPlugins ([&] (auto& list) { if (list.size() < PluginEntry::maxCount) list.push_back (PluginEntry::make (plugin)); });
+}
+
+void Session::removePlugin (const juce::String& id)
+{
+    editPlugins ([&] (auto& list) { list.erase (std::remove_if (list.begin(), list.end(), [&] (auto& e) { return e.id == id; }), list.end()); });
+}
+
+void Session::setPluginBypass (const juce::String& id, bool bypass)
+{
+    editPlugins ([&] (auto& list) { for (auto& e : list) if (e.id == id) e.bypass = bypass; });
+}
+
+void Session::movePlugin (const juce::String& id, int by)
+{
+    editPlugins ([&] (auto& list)
+    {
+        auto it = std::find_if (list.begin(), list.end(), [&] (auto& e) { return e.id == id; });
+        auto to = (int) (it - list.begin()) + by;
+        if (it != list.end() && to >= 0 && to < (int) list.size()) std::iter_swap (it, list.begin() + to);
+    });
+}
+
+void Session::setSendDevice (const juce::String& name)
+{
+    settings->setValue ("sendDevice", name);
+    auto error = engine.openSend (name);
+    if (error.isNotEmpty()) tell (error); else sendChangeMessage();
 }
 
 // MARK: tracks and clips

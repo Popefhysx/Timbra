@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "MasterMenus.h"
 #include "Dialogs.h"
 
 namespace timbra
@@ -514,7 +515,8 @@ public:
             meters = true;
             meterY = y + 4;
             y += 40;
-            text ("Master plugins (VST3) come in a later update.");
+            button ("Plugins...", [&s = main.session] { showPluginsMenu (s); });
+            button ("Also Send To...", [&s = main.session] { showSendMenu (s); });
         }
         if (tab == 0 || (tab == 2 && s.targetTrack() != nullptr))
             trackControls();
@@ -1006,6 +1008,14 @@ void MainComponent::buildRibbon()
             addTool ("Track Effects", std::make_unique<Pill> ("Compressor", [=] { editTarget ([] (Track& t) { t.comp.enabled = ! t.comp.enabled; }); }, trackFlag ([] (auto& t) { return t.comp.enabled; })));
             addTool ("Track Effects", std::make_unique<Pill> ("Delay", [=] { editTarget ([] (Track& t) { t.delay.enabled = ! t.delay.enabled; }); }, trackFlag ([] (auto& t) { return t.delay.enabled; })));
             addTool ("Track Effects", std::make_unique<Pill> ("Reverb", [=] { editTarget ([] (Track& t) { t.reverb.enabled = ! t.reverb.enabled; }); }, trackFlag ([] (auto& t) { return t.reverb.enabled; })));
+            {
+                auto plugins = std::make_unique<Pill> ("Plugins", [this] { showPluginsMenu (session); }, [this] { return pluginsActive (session); });
+                plugins->setTooltip ("VST3 effects on everything you hear");
+                addTool ("Master", std::move (plugins));
+                auto send = std::make_unique<Pill> ("Also Send To", [this] { showSendMenu (session); }, [this] { return ! session.engine.sendDeviceName().isEmpty(); });
+                send->setTooltip ("Copy the output to a second device (vMix, OBS)");
+                addTool ("Master", std::move (send));
+            }
             break;
     }
 }

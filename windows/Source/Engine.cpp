@@ -42,6 +42,11 @@ Engine::Engine()
 {
     snapshot = std::make_shared<Snapshot>();
     diskThread.startThread (juce::Thread::Priority::high);
+    sendOutput.onError = [this] (const juce::String& message)
+    {
+        sendOutput.stop();
+        if (onSendError) onSendError (message);
+    };
 }
 
 Engine::~Engine()
@@ -96,11 +101,29 @@ double Engine::latencySeconds() const
     return 0;
 }
 
-void Engine::publish (const Project& project, const AudioMap& audio)
+juce::StringArray Engine::outputDeviceNames() const
+{
+    juce::StringArray names;
+    if (auto* type = devices.getCurrentDeviceTypeObject()) names = type->getDeviceNames (false);
+    names.removeString (devices.getAudioDeviceSetup().outputDeviceName);
+    return names;
+}
+
+juce::String Engine::openSend (const juce::String& name)
+{
+    sendOutput.stop();
+    if (name.isEmpty()) return {};
+    auto* type = devices.getCurrentDeviceTypeObject();
+    if (type == nullptr || ! outputDeviceNames().contains (name)) return name + " isn't available. Pick another device to send to.";
+    return sendOutput.start (*type, name);
+}
+
+void Engine::publish (const Project& project, const AudioMap& audio, std::shared_ptr<const PluginChain> master)
 {
     auto s = std::make_shared<Snapshot>();
     s->project = project;
     s->audio = audio;
+    s->master = std::move (master);
     std::map<juce::String, std::shared_ptr<Strip>> keep;
     for (auto& t : project.tracks)
     {
@@ -147,8 +170,10 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     scratch.setSize (2, juce::jmax (blockSize, 4096));
     mix.setSize (2, juce::jmax (blockSize, 4096));
     for (auto& entry : strips) entry.second->prepare (rate, juce::jmax (blockSize, 4096));
-    // Re-apply settings (prepare resets the coefficients).
+    sendRing.sourceRate = rate;
     auto s = std::atomic_load (&snapshot);
+    if (s->master != nullptr) s->master->prepare (rate, scratch.getNumSamples());
+    // Re-apply settings (prepare resets the coefficients).
     for (size_t i = 0; i < s->project.tracks.size() && i < s->strips.size(); ++i)
         s->strips[i]->apply (s->project.tracks[i], s->project.isAudible (s->project.tracks[i]), s->project.tempo);
 }
@@ -302,6 +327,8 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
     }
 
     mix.applyGain (0, n, p.masterVolume);
+    if (s->master != nullptr) s->master->process (mix, n);
+    sendRing.write (mix, n);
     if (isPlaying && (p.metronome || recording.load()))
         addClick (p, t0, step, n, recording.load() ? recStart : -1.0, mix);
 
@@ -377,8 +404,14 @@ std::vector<float> Engine::livePeaks (const juce::String& trackId) const
 
 // MARK: offline
 
+double Engine::exportLength (const Project& project, const PluginChain* master)
+{
+    auto reverb = std::any_of (project.tracks.begin(), project.tracks.end(), [&] (auto& t) { return t.reverb.enabled && project.isAudible (t); });
+    return project.duration() + juce::jmax (reverb ? 3.0 : 0.05, master != nullptr ? master->tailSeconds() : 0.0);
+}
+
 void Engine::render (const Project& project, const AudioMap& audio, double start, double end,
-                     const std::function<void (const juce::AudioBuffer<float>&, int)>& sink)
+                     const std::function<void (const juce::AudioBuffer<float>&, int)>& sink, const PluginChain* master)
 {
     constexpr int block = 4096;
     Snapshot s;
@@ -392,7 +425,8 @@ void Engine::render (const Project& project, const AudioMap& audio, double start
         s.strips.push_back (strip);
     }
     juce::AudioBuffer<float> scratch (2, block), mix (2, block);
-    auto total = (juce::int64) std::round ((end - start) * kRate);
+    juce::int64 latency = master != nullptr ? master->latencySamples() : 0;
+    auto total = (juce::int64) std::round ((end - start) * kRate) + latency;
     juce::int64 done = 0;
     while (done < total)
     {
@@ -408,7 +442,9 @@ void Engine::render (const Project& project, const AudioMap& audio, double start
             mix.addFrom (1, 0, scratch, 1, 0, n);
         }
         mix.applyGain (0, n, project.masterVolume);
-        sink (mix, n);
+        if (master != nullptr) master->process (mix, n);
+        auto skip = (int) juce::jlimit ((juce::int64) 0, (juce::int64) n, latency - done);
+        if (skip < n) sink (juce::AudioBuffer<float> (mix.getArrayOfWritePointers(), 2, skip, n - skip), n - skip);
         done += n;
     }
 }

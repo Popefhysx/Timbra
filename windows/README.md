@@ -24,11 +24,16 @@ click **More info**, then **Run anyway**.
   Enhance), Remove Hiss & Hum (Denoise), Make Louder, Custom Clean Up, Undo All Clean-Up. Always
   from the original recording.
 - Remove Silence (automatic, or with options) and Split Stems (Vocals + Music, or 4 stems).
+- Master VST3 plugins (Mix ribbon, Master, Plugins): add from the scanned list (cached, with Rescan),
+  bypass, show the plugin's window, reorder, remove. They run after the master volume and the
+  exports go through fresh copies (latency compensated, tail added; bypassed ones and SonoBus are
+  left out). Saved in `project.json`; the Mac's Audio Unit entries are kept untouched.
+- Also Send To (Mix ribbon, Master): a copy of the output goes to a second device such as a virtual
+  cable for vMix or OBS. Remembered and reopened at launch.
 
 ## Still to port
 
-Master VST3 plugins and Also Send To, M4A export, ASIO, keyboard-shortcut editor, crash recovery
-of an interrupted take.
+M4A export, ASIO, keyboard-shortcut editor, crash recovery of an interrupted take.
 
 ## Build
 

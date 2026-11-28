@@ -2,6 +2,7 @@
 // the project, undo, selection, files, transport and recording. The UI only calls this.
 #pragma once
 #include "Engine.h"
+#include "Plugins.h"
 #include "Cleanup.h"
 #include "Stems.h"
 #include <set>
@@ -25,6 +26,7 @@ public:
 
     Engine engine;
     std::unique_ptr<juce::PropertiesFile> settings;
+    std::unique_ptr<PluginRack> plugins;
 
     // Project and edits
     const Project& project() const { return proj; }
@@ -64,6 +66,13 @@ public:
     bool exportMix (const juce::File& file);
     const AudioMap& audio() const { return audioMap; }
     void loadAudio (const juce::String& file);
+
+    // Master plugins (saved in the project) and Also Send To (a setting of this computer)
+    void addPlugin (const juce::PluginDescription& plugin);
+    void removePlugin (const juce::String& id);
+    void setPluginBypass (const juce::String& id, bool bypass);
+    void movePlugin (const juce::String& id, int by);
+    void setSendDevice (const juce::String& name);
 
     // Tracks and clips
     void addTrack();
@@ -130,6 +139,11 @@ private:
     juce::ThreadPool loader { 2 };
 
     void publish();
+    void editPlugins (const std::function<void (std::vector<PluginEntry>&)>& change);
+    /// Writes each loaded plugin's current settings into the project (they live in the plugin, not the model).
+    void captureMasterState();
+    /// Renders the whole mix through fresh instances of the master plugins; returns the ones that couldn't load.
+    juce::StringArray renderMaster (const AudioMap& audio, const std::function<void (const juce::AudioBuffer<float>&, int)>& sink);
     void finishTakes (std::vector<Engine::TakeResult> results);
     static void carve (Track& t, double start, double end);
     std::vector<const Clip*> silenceTargets (const ClipRef& ref, const SilenceSettings& s) const;

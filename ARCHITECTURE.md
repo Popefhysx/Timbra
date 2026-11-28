@@ -79,7 +79,8 @@ flows:
 ```
 
 **Project format:** a folder with `project.json` + `Audio/*.wav`, specified in
-`docs/WINDOWS-PORTING.md` §7.
+`docs/WINDOWS-PORTING.md` §7. `masterPluginsValue` is shared: Audio Unit entries (Mac) and VST3
+entries (Windows, marked `"format"`, FourCCs zero) sit in one array and each app skips the other's.
 
 **Design tokens:** colours, sizes and shared controls are in `Sources/Timbra/Theme.swift`
 (`Theme`, `Layout`, `Chip`, `RoundButton`, `LevelMeter`, `FlowPills`), with the values from the
