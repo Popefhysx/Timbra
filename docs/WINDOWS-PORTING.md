@@ -54,7 +54,7 @@ effects chain take far more hand-written code. JUCE is recommended.
 | `InputRecorder.swift` | Opens the input device, writes takes to WAV, live meters and waveform peaks | `AudioIODeviceCallback` input side + a disk-writer thread (`juce::AudioFormatWriter::ThreadedWriter`) |
 | `Monitor.swift` | Lock-free ring from the input callback to each strip's monitor source | Same idea: an SPSC ring (`juce::AbstractFifo`) |
 | `AudioDevices.swift` | Lists inputs and outputs, defaults, change notifications | `juce::AudioDeviceManager` + `ChangeListener` |
-| `Exporter.swift` | Offline render of the whole mix to WAV/M4A; waveform peaks | Same Strip code run faster than real time; WAV via `WavAudioFormat`; M4A via Windows Media Foundation (`WindowsMediaAudioFormat`) or skip it |
+| `Exporter.swift` | Offline render of the whole mix to WAV/M4A; waveform peaks | Same Strip code run faster than real time; WAV via `WavAudioFormat`; M4A via a Windows Media Foundation sink writer (JUCE has no AAC writer; AAC-LC at 192 kbit/s, the most Media Foundation's stereo encoder offers, where the Mac uses 256) |
 | `Importer.swift` | Converts WAV/AIFF/MP3/M4A/CAF/FLAC to 48 kHz WAV | `AudioFormatManager::registerBasicFormats()` + `juce::ResamplingAudioSource`/`LagrangeInterpolator` |
 | `Denoise.swift` | Noise-print spectral noise reduction (§5) | Port the algorithm exactly; it's plain maths |
 | `VoiceClean.swift`, `Enhance.swift`, `ProcessSheet.swift` | Voice Clean, Enhance + volume, and the Clean Up & Enhance window (§5) | DeepFilterNet's Windows .exe as a child process; port Enhance's DSP exactly |

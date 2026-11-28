@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "Dialogs.h"
+#include "Export.h"
 
 namespace timbra
 {
@@ -84,7 +85,7 @@ public:
         arm = std::make_unique<Pill> ("", [=, &s] { if (! s.isRecording()) toggle ([] (Track& t) { t.armed = ! t.armed; }); },
                                       [track] { auto* t = track(); return t != nullptr && t->armed; }, palette (false).record, true);
         arm->filledWhenOn = true;
-        arm->setTooltip ("Arm for recording (R records)");
+        arm->setTooltip ("Arm for recording");
         mute = std::make_unique<Pill> ("M", [=] { toggle ([] (Track& t) { t.mute = ! t.mute; }); },
                                        [track] { auto* t = track(); return t != nullptr && t->mute; }, palette (false).mute);
         mute->filledWhenOn = true; mute->setTooltip ("Mute");
@@ -769,17 +770,18 @@ MainComponent::MainComponent()
         m.addItem ("Save As...", [this] { saveProjectAs(); });
         m.addSeparator();
         m.addItem ("Import Audio...", [this] { importAudio(); });
+        m.addSeparator();
+        m.addItem ("Keyboard Shortcuts...", [this] { showShortcuts (*this); });
         if (session.folder != juce::File()) m.addItem ("Show Project in Explorer", [this] { session.folder.revealToUser(); });
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileMenu.get()));
     });
     saveButton = std::make_unique<Pill> ("Save", [this] { if (session.save()) refresh(); });
     saveButton->setTooltip ("Save the project (Ctrl+S): every track and edit, to keep working on it");
     exportButton = std::make_unique<Pill> ("Export", [this] { exportMix(); });
-    exportButton->setTooltip ("Make one finished WAV of the mix, to share or upload");
+    exportButton->setTooltip ("Make one finished WAV" + juce::String (m4aSupported ? " or M4A" : "") + " of the mix, to share or upload");
     deviceButton = std::make_unique<Pill> ("Audio Device", [this] { showAudioSettings(); });
     micButton = std::make_unique<Pill> ("Mic On", [this] { session.toggleInput(); }, [this] { return session.inputOff; }, palette (false).record);
     micButton->filledWhenOn = true;
-    micButton->setTooltip ("Switch the input off when you're not using it, so the interface makes no noise");
     themeButton = std::make_unique<Pill> ("Dark", [this] { session.setDark (! session.dark); });
     inspectorButton = std::make_unique<Pill> ("Inspector", [this] { session.showInspector = ! session.showInspector; session.settings->setValue ("showInspector", session.showInspector); resized(); repaint(); },
                                               [this] { return session.showInspector; });
@@ -813,12 +815,9 @@ MainComponent::MainComponent()
     // Transport
     recordButton = std::make_unique<Pill> ("REC", [this] { session.toggleRecord(); }, std::function<bool()>(), juce::Colour(), true);
     recordButton->fill = palette (false).record;
-    recordButton->setTooltip ("Record armed tracks (R)");
     backButton = std::make_unique<Pill> ("|<", [this] { session.returnToStart(); }, std::function<bool()>(), juce::Colour(), true);
-    backButton->setTooltip ("Back to the start (Enter)");
     playButton = std::make_unique<Pill> ("PLAY", [this] { session.togglePlay(); }, std::function<bool()>(), juce::Colour(), true);
     playButton->fill = palette (false).accent;
-    playButton->setTooltip ("Play / Pause (Space)");
     forwardButton = std::make_unique<Pill> (">>", [this] { session.setPosition (session.position() + 5); }, std::function<bool()>(), juce::Colour(), true);
     stopButton = std::make_unique<Pill> ("STOP", [this] { session.stop(); }, std::function<bool()>(), juce::Colour(), true);
     metronomeButton = flagPill ("Click", &Project::metronome);
@@ -902,6 +901,11 @@ void MainComponent::refresh()
     lnf->setColour (juce::Slider::textBoxBackgroundColourId, p.background);
     themeButton->setButtonText (session.dark ? "Light" : "Dark");
     micButton->setButtonText (session.inputOff ? "Mic Off" : "Mic On");
+    auto& keys = session.shortcuts;
+    micButton->setTooltip (keys.hint ("Switch the input off when you're not using it, so the interface makes no noise", ShortcutAction::inputOnOff));
+    recordButton->setTooltip (keys.hint ("Record armed tracks", ShortcutAction::record));
+    backButton->setTooltip (keys.hint ("Back to the start", ShortcutAction::returnToStart));
+    playButton->setTooltip (keys.hint ("Play / Pause", ShortcutAction::playPause));
     saveButton->setButtonText (session.isDirty() || session.folder == juce::File() ? "Save" : "Saved");
     titleLabel.setText (session.title(), juce::dontSendNotification);
     titleLabel.setColour (juce::Label::textColourId, p.secondary);
@@ -1193,22 +1197,24 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (cmd && k.getKeyCode() == 'E') { exportMix(); return true; }
     if (cmd && k.getKeyCode() == 'T') { session.addTrack(); return true; }
     if (cmd && k.getKeyCode() >= '1' && k.getKeyCode() <= '3') { session.workspace = (Workspace) (k.getKeyCode() - '1'); refresh(); return true; }
-    if (cmd) return false;
-    if (k == juce::KeyPress::spaceKey) { session.togglePlay(); return true; }
-    if (k == juce::KeyPress::returnKey) { if (shift) session.goToEnd(); else session.returnToStart(); return true; }
-    if (k == juce::KeyPress::leftKey) { session.setPosition (session.position() - 5); return true; }
-    if (k == juce::KeyPress::rightKey) { session.setPosition (session.position() + 5); return true; }
-    if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) { session.deleteSelectedClip(); return true; }
-    switch (juce::CharacterFunctions::toLowerCase (c))
-    {
-        case 'r': session.toggleRecord(); return true;
-        case 's': session.splitAtPlayhead(); return true;
-        case 'l': session.toggle (&Project::loopEnabled); return true;
-        case 'k': session.toggle (&Project::metronome); return true;
-        case 'g': session.toggle (&Project::snap); return true;
-        case 'i': editTarget ([] (Track& t) { t.monitor = ! t.monitor; }); return true;
-        default: return false;
-    }
+    return ! cmd && runShortcut (k);
+}
+
+bool MainComponent::runShortcut (const juce::KeyPress& k)
+{
+    auto action = session.shortcuts.actionFor (k);
+    auto typing = dynamic_cast<juce::TextInputTarget*> (juce::Component::getCurrentlyFocusedComponent()) != nullptr;
+    if (! action || typing || juce::Component::getCurrentlyModalComponent() != nullptr) return false;
+    auto repeated = k.getKeyCode() == heldKey;
+    heldKey = k.getKeyCode();
+    if (! repeated || Shortcuts::repeats (*action)) session.perform (*action);
+    return true;
+}
+
+bool MainComponent::keyStateChanged (bool)
+{
+    if (heldKey != 0 && ! juce::KeyPress::isKeyCurrentlyDown (heldKey)) heldKey = 0;
+    return false;
 }
 
 void MainComponent::filesDropped (const juce::StringArray& files, int x, int y)
@@ -1257,13 +1263,16 @@ void MainComponent::importAudio()
 void MainComponent::exportMix()
 {
     auto name = session.isUntitled ? juce::String ("Mix") : session.folder.getFileName();
-    chooser = std::make_unique<juce::FileChooser> ("Export the mix", juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile (name + ".wav"), "*.wav");
+    chooser = std::make_unique<juce::FileChooser> (m4aSupported ? "Export the mix (name it .wav or .m4a)" : "Export the mix",
+                                                   juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile (name + ".wav"),
+                                                   m4aSupported ? "*.wav;*.m4a" : "*.wav");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                           [this] (const juce::FileChooser& fc)
                           {
                               auto f = fc.getResult();
                               if (f == juce::File()) return;
-                              if (session.exportMix (f.withFileExtension ("wav"))) f.withFileExtension ("wav").revealToUser();
+                              if (! (m4aSupported && f.hasFileExtension ("m4a"))) f = f.withFileExtension ("wav");
+                              if (session.exportMix (f)) f.revealToUser();
                           });
 }
 } // namespace timbra
