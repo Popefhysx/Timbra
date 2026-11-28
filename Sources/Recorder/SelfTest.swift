@@ -439,6 +439,16 @@ enum SelfTest {
             return ok
         }
         check(skipsMuted, "Listen skips a muted selected track and uses one you can hear")
+        // Dragging a track card onto another moves it there, as one undo step.
+        let reordered = onMain { () -> (Bool, Bool) in
+            let ids = session.project.tracks.map(\.id)
+            guard ids.count >= 2 else { return (false, false) }
+            session.moveTrack(ids[1], before: ids[0])
+            let swapped = session.project.tracks.map(\.id) == [ids[1], ids[0]] + ids.dropFirst(2)
+            session.undo()
+            return (swapped, session.project.tracks.map(\.id) == ids)
+        }
+        check(reordered.0 && reordered.1, "dragging a track card reorders the tracks, and undo puts them back")
         // Input off closes the mic even with the app in front; Listen turns it back on.
         let savedOff = UserDefaults.standard.object(forKey: "inputOff")
         let inputSwitch = onMain { () -> (Bool, Bool, Bool, Bool) in

@@ -299,6 +299,15 @@ final class Session: ObservableObject {
 
     func index(of track: UUID) -> Int? { project.tracks.firstIndex { $0.id == track } }
 
+    /// Moves a track to where `target` is (dragging down puts it after the target, up before it).
+    func moveTrack(_ id: UUID, before target: UUID) {
+        guard !isRecording, let from = index(of: id), let to = index(of: target), from != to else { return }
+        var tracks = project.tracks
+        let t = tracks.remove(at: from)
+        tracks.insert(t, at: to)
+        asOneUndoStep { project.tracks = tracks }
+    }
+
     func trackBinding(_ id: UUID) -> Binding<Track> {
         Binding(get: { [unowned self] in project.tracks.first { $0.id == id } ?? Track(name: "") },
                 set: { [unowned self] new in if let i = index(of: id) { project.tracks[i] = new } })

@@ -1,21 +1,88 @@
 import SwiftUI
 
 /// One track's card in the left column; its height matches the track's lane.
+///   ⋮⋮ 1  Name                     ⋯
+///   ●  M  S  FX  🎧   ▬▬▬▬ level
+///   🎤 In 1 ▾  +12 dB   ───○── volume
+/// Drag the ⋮⋮ handle onto another card to move the track there.
 struct TrackCard: View {
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var levels: Levels
     @Binding var track: Track
     @State private var showMore = false
+    @State private var dropTarget = false
 
     var body: some View {
         let selected = session.selectedTrack == track.id
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 8) {
-                let n = (session.index(of: track.id) ?? 0)
-                Text("\(n + 1)").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.trackColor(n))
+        let n = session.index(of: track.id) ?? 0
+        let color = Theme.trackColor(n)
+        let recording = session.isRecording && track.armed
+        VStack(alignment: .leading, spacing: 6) {
+            // Row 1: handle, number, name, more
+            HStack(spacing: 6) {
+                Image(systemName: "line.3.horizontal").font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.secondary.opacity(0.7))
+                    .frame(width: 14, height: 22).contentShape(Rectangle())
+                    .draggable(track.id.uuidString) {
+                        Text(track.name).font(.system(size: 13, weight: .semibold)).padding(8)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(.white))
+                    }
+                    .help("Drag onto another track to move this one there")
+                Text("\(n + 1)").font(.system(size: 12, weight: .bold)).foregroundStyle(color)
                     .frame(width: 22, height: 22)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Theme.trackColor(n).opacity(0.14)))
+                    .background(RoundedRectangle(cornerRadius: 6).fill(color.opacity(0.14)))
                 TextField("Name", text: $track.name).textFieldStyle(.plain).font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(track.mute ? Theme.secondary : Theme.text)
+                Button { openMore() } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 14, weight: .bold))
+                        .frame(width: 26, height: 22).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Track settings: effects, volume, pan, delete")
+                .popover(isPresented: $showMore, arrowEdge: .trailing) {
+                    TrackInspector(track: $track) {
+                        showMore = false
+                        session.removeTrack(track.id)
+                    }
+                }
+            }
+            // Row 2: arm, mute, solo, FX, monitor, level
+            HStack(spacing: 5) {
+                Button { track.armed.toggle() } label: {
+                    ZStack {
+                        Circle().strokeBorder(track.armed ? Theme.record : Theme.border, lineWidth: 1.5)
+                        Circle().fill(track.armed ? Theme.record : Theme.secondary.opacity(0.35)).padding(6)
+                    }
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(.white))
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain).disabled(session.isRecording)
+                .help(track.armed ? "Armed for recording. Click to disarm" : "Arm for recording")
+                Chip(label: "M", on: track.mute, onColor: Theme.mute, size: 26) { track.mute.toggle() }.help("Mute")
+                Chip(label: "S", on: track.solo, onColor: Theme.solo, size: 26) { track.solo.toggle() }.help("Solo")
+                Chip(label: "FX", on: track.anyFX, size: 26) { openMore() }
+                    .help(track.anyFX ? "Effects on: " + TrackFX.allCases.filter { track.isOn($0) }.map(\.longName).joined(separator: ", ") : "Effects for this track")
+                Button { track.monitor.toggle() } label: {
+                    Image(systemName: "headphones")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 26, height: 26)
+                        .foregroundStyle(track.monitor ? .white : Theme.text)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(track.monitor ? Theme.purple : .white))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(track.monitor ? .clear : Theme.border))
+                }
+                .buttonStyle(.plain)
+                .help(Shortcuts.shared.hint("Monitor: hear this track's input live, with its effects. Use headphones", .listen))
+                let channels = track.stereo ? [0, 1] : [track.inputChannel]
+                let level: Float = track.armed || track.monitor
+                    ? min(1, (channels.map { $0 < levels.inputs.count ? levels.inputs[$0] : 0 }.max() ?? 0) * track.boostGain)
+                    : (levels.tracks[track.id] ?? 0)
+                LevelMeter(level: level, vertical: false).frame(height: 6).padding(.leading, 3)
+                    .help(track.armed || track.monitor ? "Input level" : "Track level")
+            }
+            // Row 3: input + boost, volume
+            HStack(spacing: 6) {
+                let missing = !track.stereo && track.inputChannel >= session.inputChannels && session.inputChannels > 0
                 Menu {
                     Section("Mono") {
                         ForEach(0..<max(2, session.inputChannels), id: \.self) { c in
@@ -38,67 +105,48 @@ struct TrackCard: View {
                         }
                     }
                 } label: {
-                    Text(track.inputChipLabel).font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 7).frame(height: 20)
-                        .background(Capsule().fill(Theme.background)).overlay(Capsule().strokeBorder(Theme.border))
+                    HStack(spacing: 4) {
+                        Image(systemName: session.inputOff ? "mic.slash" : (track.stereo ? "music.note" : "mic"))
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(track.stereo ? "Stereo" : "In \(track.inputChannel + 1)").font(.system(size: 11, weight: .semibold))
+                        if track.boost > 0 {
+                            Text(String(format: "+%.0f dB", track.boost)).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.purple)
+                        }
+                        Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold)).opacity(0.6)
+                    }
+                    .foregroundStyle(missing ? Theme.mute : (session.inputOff ? Theme.secondary : Theme.text))
+                    .padding(.horizontal, 7).frame(height: 22)
+                    .background(Capsule().fill(Theme.background))
+                    .overlay(Capsule().strokeBorder(missing ? Theme.mute : Theme.border))
+                    .contentShape(Capsule())
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .help("Which input of the interface this track records, and how much to boost it")
-                Button { track.armed.toggle() } label: {
-                    Image(systemName: track.armed ? "record.circle.fill" : "record.circle")
-                        .font(.system(size: 17)).foregroundStyle(track.armed ? Theme.record : Theme.secondary)
-                }
-                .buttonStyle(.plain).disabled(session.isRecording)
-                .help("Arm for recording")
-                Button { openMore() } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 14, weight: .bold))
-                        .frame(width: 26, height: 22).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Track settings: effects, volume, pan, delete")
-                .popover(isPresented: $showMore, arrowEdge: .trailing) {
-                    TrackInspector(track: $track) {
-                        showMore = false
-                        session.removeTrack(track.id)
-                    }
-                    
-                }
+                .help(missing ? "Input \(track.inputChannel + 1) isn't on this interface. Pick another input."
+                      : session.inputOff ? "The input is switched off (mic button in the top bar)."
+                      : "Which input of the interface this track records, and how much to boost it")
+                Slider(value: Gain.binding($track.volume)).controlSize(.mini)
+                    .help("Volume " + Gain.dbText(track.volume))
             }
-            HStack(spacing: 6) {
-                Chip(label: "M", on: track.mute, onColor: .orange) { track.mute.toggle() }.help("Mute")
-                Chip(label: "S", on: track.solo, onColor: Color(red: 0.95, green: 0.7, blue: 0.1)) { track.solo.toggle() }.help("Solo")
-                Chip(label: "FX", on: false) { openMore() }
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(hasFX ? Theme.purple : .clear, lineWidth: 1.5))
-                    .help("Effects for this track")
-                Button { track.monitor.toggle() } label: {
-                    Image(systemName: track.monitor ? "headphones.circle.fill" : "headphones")
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 28, height: 28)
-                        .foregroundStyle(track.monitor ? .white : Theme.text)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(track.monitor ? Theme.purple : .white))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(track.monitor ? .clear : Theme.border))
-                }
-                .buttonStyle(.plain)
-                .help(Shortcuts.shared.hint("Listen: hear this track's input live, with its effects, for a soundcheck or while recording. Use headphones", .listen))
-                Slider(value: Gain.binding($track.volume)).controlSize(.small).padding(.leading, 2)
-                    .help(Gain.dbText(track.volume))
-            }
-            let channels = track.stereo ? [0, 1] : [track.inputChannel]
-            let level: Float = track.armed
-                ? min(1, (channels.map { $0 < levels.inputs.count ? levels.inputs[$0] : 0 }.max() ?? 0) * track.boostGain)
-                : (levels.tracks[track.id] ?? 0)
-            LevelMeter(level: level, vertical: false).frame(height: 4)
-                .help(track.armed ? "Input level" : "Track level")
         }
-        .padding(.horizontal, 12).padding(.vertical, 12)
+        .padding(.horizontal, 10).padding(.vertical, 9)
         .card(selected: selected)
+        .overlay {
+            if recording {
+                RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.record, lineWidth: 1.5)
+            } else if dropTarget {
+                RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.purple, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture { session.selectedTrack = track.id }
-        .padding(.vertical, 6)
+        .dropDestination(for: String.self) { items, _ in
+            guard let id = items.first.flatMap(UUID.init(uuidString:)), id != track.id else { return false }
+            session.moveTrack(id, before: track.id)
+            return true
+        } isTargeted: { dropTarget = $0 }
+        .padding(.vertical, 5)
         .frame(height: Layout.rowHeight)
     }
-
-    private var hasFX: Bool { track.eq.enabled || track.comp.enabled || track.reverb.enabled || track.delay.enabled || track.gate.active }
 
     private func openMore() {
         session.selectedTrack = track.id
