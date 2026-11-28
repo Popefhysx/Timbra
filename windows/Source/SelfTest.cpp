@@ -2,6 +2,7 @@
 // audio hardware (offline render levels, effects, edits, files, Mac project compatibility).
 // Writes "ok"/"FAIL" lines and ends with "RESULT: PASS" or the failure count.
 #include "Session.h"
+#include "Cleanup.h"
 
 namespace timbra
 {
@@ -125,12 +126,7 @@ int runSelfTest (const juce::File& logFile)
     root.createDirectory();
     auto folder = root.getChildFile ("Test Project");
     s.saveAs (folder);
-    {
-        juce::WavAudioFormat wav;
-        auto f = s.audioFolder().getChildFile ("tone.wav");
-        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (f.createOutputStream().release(), kRate, 1, 24, {}, 0));
-        w->writeFromAudioSampleBuffer (audio["tone.wav"]->buffer, 0, audio["tone.wav"]->buffer.getNumSamples());
-    }
+    check (writeWav (s.audioFolder().getChildFile ("tone.wav"), audio["tone.wav"]->buffer, kRate), "write the test recording");
     s.edit ([] (Project& p) { Clip c; c.file = "tone.wav"; c.fileLength = 2; c.duration = 2; p.tracks[0].clips.push_back (c); }, true);
     auto id = s.project().tracks[0].id;
     s.selection = { id, s.project().tracks[0].clips[0].id };
@@ -183,6 +179,140 @@ int runSelfTest (const juce::File& logFile)
     auto again = Project::fromJSON (m.toJSON(), error);
     check (again.extra.getProperty ("futureField", {}).isObject() && again.masterPlugins.size() == 1,
            "fields this version doesn't use (Mac plugins, newer settings) are kept when saving");
+
+    // Clean-up (§5): Denoise, Enhance + volume, Remove Silence, one-click fixes, Undo All.
+    {
+        juce::Random rng (7);
+        juce::AudioBuffer<float> noisy (2, (int) (4 * kRate)), toneOnly (1, (int) (4 * kRate));
+        for (int i = 0; i < noisy.getNumSamples(); ++i)
+        {
+            auto t = i / kRate;
+            auto tone = t > 1.5 && t < 3.0 ? 0.3f * (float) std::sin (2 * juce::MathConstants<double>::pi * 440 * t) : 0.0f;
+            toneOnly.setSample (0, i, tone);
+            auto hum = 0.01f * (float) std::sin (2 * juce::MathConstants<double>::pi * 50 * t) + 0.005f * (float) std::sin (2 * juce::MathConstants<double>::pi * 100 * t);
+            // Independent hiss on each side, as in the Mac's test.
+            noisy.setSample (0, i, tone + hum + 0.02f * (rng.nextFloat() * 2 - 1));
+            noisy.setSample (1, i, tone + hum + 0.02f * (rng.nextFloat() * 2 - 1));
+        }
+        juce::AudioBuffer<float> cleaned;
+        auto error = Denoise::process (noisy, cleaned, kRate, 24, std::nullopt, [] (double) {});   // the Mac's target: 24 dB
+        auto rmsOf = [] (const juce::AudioBuffer<float>& b, double a, double e) { return (double) b.getRMSLevel (0, (int) (a * kRate), (int) ((e - a) * kRate)); };
+        auto before = rmsOf (noisy, 0.3, 1.2), after = rmsOf (cleaned, 0.3, 1.2);
+        auto toneBefore = rmsOf (toneOnly, 1.7, 2.8), toneAfter = rmsOf (cleaned, 1.7, 2.8);
+        check (error.isEmpty() && cleaned.getNumSamples() == noisy.getNumSamples() && db (after / before) < -15 && std::abs (db (toneAfter / toneBefore)) < 1,
+               "Denoise removes hiss and hum (" + juce::String (db (after / before), 1) + " dB) and keeps the tone ("
+               + juce::String (db (toneAfter / toneBefore), 1) + " dB), same length");
+
+        juce::AudioBuffer<float> quiet (1, (int) kRate);
+        for (int i = 0; i < quiet.getNumSamples(); ++i) quiet.setSample (0, i, 0.1f * (float) std::sin (2 * juce::MathConstants<double>::pi * 220 * i / kRate));
+        auto normal = quiet;
+        Enhance::process (normal, kRate, false, Enhance::Volume::normalize, 0, [] (double) {});
+        check (std::abs (normal.getMagnitude (0, 0, normal.getNumSamples()) - Enhance::ceiling) < 0.01f && normal.getNumSamples() == quiet.getNumSamples(),
+               "Normalize brings the peak to -1 dBFS");
+        auto boosted = quiet;
+        Enhance::process (boosted, kRate, false, Enhance::Volume::gain, 24, [] (double) {});
+        check (boosted.getMagnitude (0, 0, boosted.getNumSamples()) <= Enhance::ceiling + 1e-4f, "+24 dB gain goes through the limiter without clipping");
+        auto enhanced = quiet;
+        Enhance::process (enhanced, kRate, true, Enhance::Volume::unchanged, 0, [] (double) {});
+        check (std::abs (enhanced.getMagnitude (0, 0, enhanced.getNumSamples()) - Enhance::ceiling) < 0.02f, "Enhance voice ends at a strong, safe level");
+
+        // Remove Silence on peaks: sound 0.7-2.1 s, a 0.3 s pause, sound 2.4-3.4, silence to 6 s.
+        Clip phr; phr.file = "p.wav"; phr.fileLength = 6; phr.duration = 6;
+        std::vector<float> peaks ((size_t) (6 * kRate / AudioData::peakBlock), 0.0001f);
+        for (size_t i = 0; i < peaks.size(); ++i)
+        {
+            auto t = (double) i * AudioData::peakBlock / kRate;
+            if ((t >= 0.7 && t < 2.1) || (t >= 2.4 && t < 3.4)) peaks[i] = 0.3f;
+        }
+        SilenceSettings ss; ss.threshold = -40; ss.minSilence = 0.5; ss.keep = 0.1;
+        auto kept = SilenceRemoval::keptRanges (phr, peaks, ss);
+        check (kept.size() == 1 && std::abs (kept[0].getStart() - 0.6) < 0.02 && std::abs (kept[0].getEnd() - 3.5) < 0.02,
+               "Remove Silence keeps the sound plus 0.1 s, and the short pause");
+        auto threshold = SilenceRemoval::autoThreshold (phr, peaks);
+        check (threshold <= -25 && threshold >= -70, "the automatic silence threshold sits above the noise floor (" + juce::String (threshold, 0) + " dB)");
+
+        // One-click fixes on a real file, then Undo All Clean-Up.
+        Session cs (false);
+        auto croot = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbra-cleanup-" + juce::String (juce::Random::getSystemRandom().nextInt()));
+        cs.saveAs (croot.getChildFile ("P"));
+        check (writeWav (cs.audioFolder().getChildFile ("noisy.wav"), noisy, kRate), "write the noisy recording");
+        cs.edit ([] (Project& p) { Clip c; c.file = "noisy.wav"; c.fileLength = 4; c.duration = 4; p.tracks[0].clips.push_back (c); }, true);
+        ClipRef ref { cs.project().tracks[0].id, cs.project().tracks[0].clips[0].id };
+        auto wait = [&cs]
+        {
+            for (int i = 0; i < 600 && cs.busy(); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+        };
+        cs.quickFix (ref, Session::QuickFix::removeHiss); wait();
+        cs.quickFix (ref, Session::QuickFix::louder); wait();
+        auto* c = cs.clip (ref);
+        check (c != nullptr && c->processing && c->processing->noise == "denoise" && c->processing->volume == "normalize"
+               && c->originalFile == "noisy.wav" && cs.audioFolder().getChildFile (c->file).existsAsFile(),
+               "one-click Remove Hiss & Hum then Make Louder stack on the clip, keeping the original");
+        cs.removeProcessing (ref);
+        c = cs.clip (ref);
+        check (c != nullptr && c->file == "noisy.wav" && ! c->processing, "Undo All Clean-Up puts the original recording back");
+
+        // Remove Silence through the session, and undo.
+        cs.edit ([] (Project& p) { p.tracks[0].clips.clear(); }, true);
+        cs.edit ([&] (Project& p) { p.tracks[0].clips.push_back (phr); }, true);
+        // The session reads peaks from a written file.
+        juce::AudioBuffer<float> phrases (1, (int) (6 * kRate));
+        for (int i = 0; i < phrases.getNumSamples(); ++i)
+        {
+            auto t = i / kRate;
+            phrases.setSample (0, i, (t >= 0.7 && t < 2.1) || (t >= 2.4 && t < 3.4) ? 0.3f * (float) std::sin (2 * juce::MathConstants<double>::pi * 300 * t) : 0.00005f);
+        }
+        check (writeWav (cs.audioFolder().getChildFile ("p.wav"), phrases, kRate), "write the phrases recording");
+        cs.loadAudio ("p.wav");
+        for (int i = 0; i < 100 && cs.audio().count ("p.wav") == 0; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+        ClipRef pref { cs.project().tracks[0].id, cs.project().tracks[0].clips[0].id };
+        cs.removeSilence (pref, ss);
+        auto pieces = cs.project().tracks[0].clips;
+        check (pieces.size() == 1 && std::abs (pieces[0].start - 0.6) < 0.02 && std::abs (pieces[0].end() - 3.5) < 0.02,
+               "Remove Silence trims the clip to its sound");
+        cs.undo();
+        check (cs.project().tracks[0].clips.size() == 1 && cs.project().tracks[0].clips[0].duration == 6, "undo brings the silence back");
+
+        auto requireTools = juce::SystemStats::getEnvironmentVariable ("TIMBRA_REQUIRE_AI_TOOLS", {}) == "1";
+        auto missing = [&] (const juce::String& what)
+        {
+            if (requireTools) check (false, what);
+            else log << "skip " << what << "\n";
+        };
+
+        if (VoiceClean::tool() != juce::File())
+        {
+            cs.edit ([] (Project& p) { p.tracks[0].clips.clear(); Clip c; c.file = "noisy.wav"; c.fileLength = 4; c.duration = 4; p.tracks[0].clips.push_back (c); }, true);
+            ClipRef vref { cs.project().tracks[0].id, cs.project().tracks[0].clips[0].id };
+            cs.quickFix (vref, Session::QuickFix::cleanVoice); wait();
+            auto* v = cs.clip (vref);
+            auto vd = v != nullptr ? AudioData::load (cs.audioFolder().getChildFile (v->file)) : nullptr;
+            check (vd != nullptr && v->processing && v->processing->noise == "voiceClean" && vd->buffer.getNumSamples() == noisy.getNumSamples(),
+                   "Clean Up Voice runs Voice Clean + Enhance and keeps the exact length");
+        }
+        else missing ("Voice Clean: deep-filter isn't next to Timbra");
+
+        if (Stems::available())
+        {
+            cs.edit ([] (Project& p) { p.tracks[0].clips.clear(); Clip c; c.file = "noisy.wav"; c.fileLength = 4; c.duration = 4; c.start = 1; p.tracks[0].clips.push_back (c); }, true);
+            auto trackCount = cs.project().tracks.size();
+            ClipRef sref { cs.project().tracks[0].id, cs.project().tracks[0].clips[0].id };
+            cs.splitStems (sref, Stems::Mode::vocalsAndMusic);
+            for (int i = 0; i < 3000 && cs.busy(); ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            auto& ts = cs.project().tracks;
+            bool ok = ts.size() == trackCount + 2 && ts[0].mute && ts[1].name.endsWith ("Vocals") && ts[2].name.endsWith ("Music");
+            for (size_t i = 1; ok && i < 3; ++i)
+            {
+                auto d = AudioData::load (cs.audioFolder().getChildFile (ts[i].clips[0].file));
+                ok = d != nullptr && d->buffer.getNumChannels() == 2 && std::abs (d->buffer.getNumSamples() - 4 * kRate) < 2 && ts[i].clips[0].start == 1;
+            }
+            check (ok, "Split Stems makes Vocals + Music tracks lined up with the clip, and mutes the original");
+        }
+        else missing ("Split Stems: the separator isn't next to Timbra");
+        croot.deleteRecursively();
+    }
 
     root.deleteRecursively();
     log << (failures == 0 ? juce::String ("RESULT: PASS") : "RESULT: " + juce::String (failures) + " check(s) failed") << "\n";

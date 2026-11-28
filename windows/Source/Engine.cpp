@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "Cleanup.h"
 
 namespace timbra
 {
@@ -112,13 +113,12 @@ void Engine::publish (const Project& project, const AudioMap& audio)
         s->strips.push_back (strip);
     }
     strips = std::move (keep);
-    std::atomic_store (&snapshot, std::shared_ptr<const Snapshot> (s));
+    retired = std::atomic_exchange (&snapshot, std::shared_ptr<const Snapshot> (s));
 }
 
 void Engine::play (double from)
 {
     pos.store (juce::jmax (0.0, from));
-    for (auto& [id, strip] : strips) { juce::ignoreUnused (id); }
     playing.store (true);
 }
 
@@ -146,7 +146,7 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     blockSize = device->getCurrentBufferSizeSamples();
     scratch.setSize (2, juce::jmax (blockSize, 4096));
     mix.setSize (2, juce::jmax (blockSize, 4096));
-    for (auto& [id, strip] : strips) { juce::ignoreUnused (id); strip->prepare (rate, juce::jmax (blockSize, 4096)); }
+    for (auto& entry : strips) entry.second->prepare (rate, juce::jmax (blockSize, 4096));
     // Re-apply settings (prepare resets the coefficients).
     auto s = std::atomic_load (&snapshot);
     for (size_t i = 0; i < s->project.tracks.size() && i < s->strips.size(); ++i)
@@ -282,7 +282,7 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
         scratch.clear (0, n);
         renderTrack (*s, ti, t0, step, n, isPlaying, useLoop ? loopRange : nullptr, scratch);
         // Live monitoring: the input goes through the track's own chain.
-        if (track.monitor || (recording.load() && track.armed && track.monitor))
+        if (track.monitor)
         {
             if (track.stereo && numIn >= 2 && in[0] != nullptr && in[1] != nullptr)
             {
@@ -327,15 +327,10 @@ juce::String Engine::startRecording (const std::vector<TakeRequest>& requests, d
     if (device == nullptr) return "No audio device is open.";
     auto devRate = device->getCurrentSampleRate();
     std::vector<std::unique_ptr<Take>> fresh;
-    juce::WavAudioFormat wav;
     for (auto& r : requests)
     {
-        r.file.getParentDirectory().createDirectory();
-        auto stream = r.file.createOutputStream();
-        if (stream == nullptr) return "Can't write " + r.file.getFullPathName();
-        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.release(), devRate,
-                                                                               (unsigned int) r.channels.size(), 24, {}, 0));
-        if (writer == nullptr) return "Can't create a WAV writer.";
+        auto writer = makeWavWriter (r.file, devRate, (int) r.channels.size());
+        if (writer == nullptr) return "Can't write " + r.file.getFullPathName();
         auto take = std::make_unique<Take>();
         take->request = r;
         take->writer = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (writer.release(), diskThread, 1 << 16);

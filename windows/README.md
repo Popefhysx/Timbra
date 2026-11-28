@@ -9,7 +9,7 @@ Windows users get the installer from the repository's **Releases** page:
 `Timbra-Setup-<version>.exe`. Until the app is code-signed, Windows may say it protected your PC:
 click **More info**, then **Run anyway**.
 
-## What works (stage 1)
+## What works
 
 - Record / Edit / Mix workspaces with their tool ribbons, the inspector, transport and status
   bar, in the designer's light and dark colours.
@@ -20,11 +20,15 @@ click **More info**, then **Run anyway**.
 - Editing: move, trim, fades, split, delete, snap, undo/redo, drag tracks into order, import audio.
 - Projects: new, open, save, save as (same `project.json` as the Mac); export WAV.
 - Audio device choice (WASAPI and DirectSound; any device Windows offers).
+- Clean-up, from the clip menu, the Edit ribbon or the inspector: Clean Up Voice (Voice Clean +
+  Enhance), Remove Hiss & Hum (Denoise), Make Louder, Custom Clean Up, Undo All Clean-Up. Always
+  from the original recording.
+- Remove Silence (automatic, or with options) and Split Stems (Vocals + Music, or 4 stems).
 
 ## Still to port
 
-Clean-up (Denoise, Voice Clean, Enhance), Remove Silence, Split Stems, master VST3 plugins and Also
-Send To, M4A export, ASIO, keyboard-shortcut editor, crash recovery of an interrupted take.
+Master VST3 plugins and Also Send To, M4A export, ASIO, keyboard-shortcut editor, crash recovery
+of an interrupted take.
 
 ## Build
 

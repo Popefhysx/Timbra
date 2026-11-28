@@ -28,6 +28,9 @@ PrivilegesRequiredOverridesAllowed=dialog
 
 [Files]
 Source: "{#SourceDir}\Timbra.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\deep-filter.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\recorder-stems.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\htdemucs-4s.bin"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; DestName: "THIRD_PARTY_NOTICES.txt"; Flags: ignoreversion
 

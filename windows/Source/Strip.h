@@ -14,7 +14,6 @@ public:
     void apply (const Track& track, bool audible, double tempo);
     /// Audio thread: processes the track's stereo source in place.
     void process (juce::AudioBuffer<float>& buffer, int numSamples);
-    void reset();
 
     /// Peak of the last processed blocks (for the track meter); reading clears it.
     float takePeak() { return peak.exchange (0.0f); }
@@ -27,6 +26,9 @@ public:
     }
 
 private:
+    using Coefficients = juce::dsp::IIR::Coefficients<float>;
+    struct CoefficientPair { Coefficients::Ptr l, r; };
+
     struct Params
     {
         float boostGain = 1, fader = 1;
@@ -37,9 +39,14 @@ private:
         ReverbSettings reverb;
         double tempo = 120;
         int version = 0;
+        // Built on the message thread; the audio thread only swaps them into the filters.
+        std::array<CoefficientPair, 9> eqCoefficients;
+        std::array<CoefficientPair, 3> humCoefficients;
+        CoefficientPair lowCutCoefficients;
     };
 
-    void update (const Params& p);
+    static CoefficientPair pairOf (Coefficients::Ptr c);
+    void update (Params& incoming);
 
     juce::SpinLock lock;
     Params pending, current;
@@ -49,6 +56,7 @@ private:
     double rate = kRate;
     using Filter = juce::dsp::IIR::Filter<float>;
     struct Band { Filter l, r; bool on = false; };
+    static void install (Band& band, CoefficientPair& coefficients);
     std::array<Band, 9> eqBands;
     std::array<Band, 3> hum;
     Band lowCut;

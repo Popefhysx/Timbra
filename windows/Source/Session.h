@@ -2,6 +2,8 @@
 // the project, undo, selection, files, transport and recording. The UI only calls this.
 #pragma once
 #include "Engine.h"
+#include "Cleanup.h"
+#include "Stems.h"
 #include <set>
 
 namespace timbra
@@ -28,6 +30,10 @@ public:
     const Project& project() const { return proj; }
     /// Changes the project as one edit (undoable; quick successive edits coalesce).
     void edit (const std::function<void (Project&)>& change, bool separateStep = false);
+    /// Changes one track as one edit.
+    void editTrack (const juce::String& id, const std::function<void (Track&)>& change, bool separateStep = false);
+    /// Flips a project flag (one undoable edit).
+    void toggle (bool Project::* flag);
     void undo();
     void redo();
     bool canUndo() const { return ! undoStack.empty() && ! engine.isRecording(); }
@@ -75,13 +81,35 @@ public:
     void setPosition (double t);
     double position() const { return engine.position(); }
     bool isPlaying() const { return engine.isPlaying(); }
-    void toggleLoop() { edit ([] (Project& p) { p.loopEnabled = ! p.loopEnabled; }); }
+    void toggleLoop() { toggle (&Project::loopEnabled); }
 
     // Recording
     void toggleRecord();
     bool isRecording() const { return engine.isRecording(); }
     bool inputOff = false;
     void toggleInput();
+
+    // Clean-up (non-destructive: works from the original recording, which is always kept)
+    enum class QuickFix { cleanVoice, removeHiss, louder };
+    static juce::String title (QuickFix);
+    std::atomic<double> progress { -1 };          // -1 = idle
+    juce::String progressLabel;
+    bool busy() const { return progress.load() >= 0; }
+    void process (const ClipRef& ref, const ClipProcessing& settings, bool noiseFromLoop = false,
+                  std::function<void (bool)> done = {});
+    void quickFix (const ClipRef& ref, QuickFix fix);
+    void removeProcessing (const ClipRef& ref);
+    std::optional<juce::Range<double>> loopNoiseRange (const ClipRef& ref) const;
+
+    // Remove Silence
+    /// (cuts, seconds removed), or nothing while the waveform is still loading.
+    std::optional<std::pair<int, double>> silencePreview (const ClipRef& ref, const SilenceSettings& s) const;
+    void removeSilence (const ClipRef& ref, const SilenceSettings& s);
+    void removeSilenceAutomatically (const ClipRef& ref);
+    float autoSilenceThreshold (const ClipRef& ref) const;
+
+    // Split Stems
+    void splitStems (const ClipRef& ref, Stems::Mode mode);
 
     // Messages for the banner
     juce::String problem;
@@ -98,11 +126,13 @@ private:
     juce::uint32 lastEdit = 0;
     AudioMap audioMap;
     std::set<juce::String> loading;
+    int generation = 0;                        // bumped per opened project, so stale loads are dropped
     juce::ThreadPool loader { 2 };
 
     void publish();
     void finishTakes (std::vector<Engine::TakeResult> results);
     static void carve (Track& t, double start, double end);
+    std::vector<const Clip*> silenceTargets (const ClipRef& ref, const SilenceSettings& s) const;
     static bool convertTo48k (const juce::File& file, juce::String& error);
 };
 } // namespace timbra

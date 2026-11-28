@@ -29,6 +29,12 @@ inline const Palette& palette (bool dark)
     return dark ? darkP : light;
 }
 
+inline juce::Font font (float size, bool bold = false)
+{
+    juce::Font f { juce::FontOptions (size) };
+    return bold ? f.boldened() : f;
+}
+
 namespace Layout
 {
     constexpr int topBar = 60, ribbon = 64, transport = 76, status = 26;

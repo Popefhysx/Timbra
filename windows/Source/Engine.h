@@ -77,6 +77,7 @@ private:
         std::vector<std::shared_ptr<Strip>> strips;   // same order as project.tracks
     };
     std::shared_ptr<const Snapshot> snapshot;
+    std::shared_ptr<const Snapshot> retired;   // message thread: the audio thread never drops the last reference
     std::map<juce::String, std::shared_ptr<Strip>> strips;   // message thread: kept across snapshots
     double rate = kRate;
     int blockSize = 512;

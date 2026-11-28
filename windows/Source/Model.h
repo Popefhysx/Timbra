@@ -9,6 +9,8 @@ namespace timbra
 {
 constexpr double kRate = 48000.0;
 
+inline juce::String newId() { return juce::Uuid().toDashedString().toUpperCase(); }
+
 struct GateSettings { bool enabled = false; float threshold = -45; int humHz = 0; bool lowCut = false;
     bool active() const { return enabled || humHz != 0 || lowCut; } };
 
@@ -35,13 +37,13 @@ struct ClipProcessing
     bool enhance = false;
     juce::String volume = "unchanged";             // unchanged | normalize | gain
     float gain = 6;
-    bool isEmpty() const { return noise.isEmpty() && !enhance && volume == "unchanged"; }
+    bool isEmpty() const { return noise.isEmpty() && !enhance && (volume == "unchanged" || (volume == "gain" && gain == 0)); }
     juce::String summary() const;
 };
 
 struct Clip
 {
-    juce::String id = juce::Uuid().toDashedString().toUpperCase();
+    juce::String id = newId();
     juce::String file;
     double fileLength = 0, start = 0, offset = 0, duration = 0, fadeIn = 0, fadeOut = 0;
     juce::String originalFile, cleanup;
@@ -49,12 +51,14 @@ struct Clip
     juce::var extra;                                // fields this version doesn't know
     double end() const { return start + duration; }
     void normalise();
+    /// The parts before and after a timeline time inside the clip (the right one gets a new id).
+    std::pair<Clip, Clip> split (double time) const;
     bool operator==(const Clip&) const;
 };
 
 struct Track
 {
-    juce::String id = juce::Uuid().toDashedString().toUpperCase();
+    juce::String id = newId();
     juce::String name = "Track 1";
     int inputChannel = 0;
     bool stereo = false, armed = false, monitor = false;
