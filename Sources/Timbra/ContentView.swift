@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var session: Session
     @FocusState private var keysFocused: Bool
+    @AppStorage(AppearanceMode.key) private var appearance = AppearanceMode.system.rawValue
     @ObservedObject private var shortcuts = Shortcuts.shared
 
     var body: some View {
@@ -30,7 +31,9 @@ struct ContentView: View {
         }
         .foregroundStyle(Theme.text)
         .tint(Theme.purple)
-        .preferredColorScheme(.light)
+        .preferredColorScheme(AppearanceMode(rawValue: appearance)?.scheme)
+        .onAppear { AppearanceMode.apply(appearance) }
+        .onChange(of: appearance) { _, v in AppearanceMode.apply(v) }
         .navigationTitle(session.title)
         .focusable()
         .focusEffectDisabled()
@@ -82,7 +85,7 @@ struct SaveControls: View {
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         }
-        .background(Capsule().fill(.white)).overlay(Capsule().strokeBorder(Theme.border))
+        .background(Capsule().fill(Theme.card)).overlay(Capsule().strokeBorder(Theme.border))
         .fixedSize()
     }
 }
@@ -108,12 +111,12 @@ struct InputPicker: View {
                 Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
             }
             .padding(.horizontal, 12).frame(height: 40)
-            .background(Capsule().fill(.white)).overlay(Capsule().strokeBorder(Theme.border))
+            .background(Capsule().fill(Theme.card)).overlay(Capsule().strokeBorder(Theme.border))
             .contentShape(Capsule())
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .layoutPriority(1)
-        .help("Input: \(label). Recorder reconnects to it if it drops out and comes back.")
+        .help("Input: \(label). Timbra reconnects to it if it drops out and comes back.")
     }
 
     private var label: String {
@@ -132,7 +135,7 @@ struct InputSwitch: View {
             Image(systemName: off ? "mic.slash.fill" : "mic.fill").font(.system(size: 15))
                 .foregroundStyle(off ? .white : Theme.text)
                 .frame(width: 40, height: 40)
-                .background(Circle().fill(off ? Theme.record : .white))
+                .background(Circle().fill(off ? Theme.record : Theme.card))
                 .overlay(Circle().strokeBorder(off ? .clear : Theme.border))
                 .contentShape(Circle())
         }
@@ -171,7 +174,7 @@ struct OutputPicker: View {
             let sending = session.sendOutputUID != nil
             Image(systemName: "speaker.wave.2").font(.system(size: 16))
                 .frame(width: 40, height: 40)
-                .background(Circle().fill(.white)).overlay(Circle().strokeBorder(sending ? Theme.purple : Theme.border, lineWidth: sending ? 2 : 1))
+                .background(Circle().fill(Theme.card)).overlay(Circle().strokeBorder(sending ? Theme.purple : Theme.border, lineWidth: sending ? 2 : 1))
                 .overlay(alignment: .topTrailing) {
                     if sending { Circle().fill(Theme.purple).frame(width: 10, height: 10).overlay(Circle().strokeBorder(.white, lineWidth: 2)) }
                 }
@@ -203,8 +206,15 @@ struct InputMeters: View {
 
 struct SettingsPopover: View {
     @EnvironmentObject private var session: Session
+    @AppStorage(AppearanceMode.key) private var appearance = AppearanceMode.system.rawValue
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            Text("Appearance").font(.headline)
+            Picker("", selection: $appearance) {
+                ForEach(AppearanceMode.allCases) { Text($0.rawValue).tag($0.rawValue) }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            Divider()
             Text("Timeline zoom").font(.headline)
             Slider(value: Binding(get: { log(session.pointsPerSecond) }, set: { session.pointsPerSecond = exp($0) }),
                    in: log(5)...log(800))
@@ -297,7 +307,7 @@ struct TransportBar: View {
                 Image(systemName: "repeat").font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(session.project.loopEnabled ? .white : Theme.text)
                     .frame(width: 44, height: 44)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(session.project.loopEnabled ? Theme.purple : .white))
+                    .background(RoundedRectangle(cornerRadius: 12).fill(session.project.loopEnabled ? Theme.purple : Theme.card))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border))
             }
             .buttonStyle(.plain)
@@ -315,7 +325,7 @@ struct TransportBar: View {
         }
         .padding(.horizontal, 22)
         .frame(height: 78)
-        .background(Color.white)
+        .background(Theme.card)
         .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
 }
@@ -362,7 +372,7 @@ struct TempoControls: View {
             Image(systemName: icon).font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(on ? .white : Theme.text)
                 .frame(width: 36, height: 36)
-                .background(RoundedRectangle(cornerRadius: 10).fill(on ? Theme.purple : .white))
+                .background(RoundedRectangle(cornerRadius: 10).fill(on ? Theme.purple : Theme.card))
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(on ? .clear : Theme.border))
         }
         .buttonStyle(.plain)
@@ -408,7 +418,7 @@ struct VerticalFader: View {
             let h = geo.size.height
             let pos = CGFloat(Gain.position(gain))
             ZStack(alignment: .bottom) {
-                Capsule().fill(Color.black.opacity(0.08)).frame(width: 4)
+                Capsule().fill(Theme.text.opacity(0.1)).frame(width: 4)
                 Capsule().fill(Theme.purple.opacity(0.5)).frame(width: 4, height: max(0, (h - 22) * pos + 11))
                 Circle().fill(.white).frame(width: 22, height: 22)
                     .shadow(color: .black.opacity(0.25), radius: 2, y: 1)

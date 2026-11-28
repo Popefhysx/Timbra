@@ -1,6 +1,6 @@
-# Porting Recorder to Windows
+# Porting Timbra to Windows
 
-This is for a developer rebuilding Recorder as a native Windows app. The macOS code in `Sources/`
+This is for a developer rebuilding Timbra as a native Windows app. The macOS code in `Sources/`
 is the reference implementation; this guide says what each part does, the exact numbers it uses,
 and what to use on Windows instead. Build and test locally on a Windows PC; no CI is assumed.
 
@@ -17,7 +17,7 @@ Apple-only. Port the **behaviour and the file formats**, not the code.
 | Audio driver | **ASIO** first, **WASAPI (exclusive or low-latency shared)** as fallback | ASIO gives ~5 ms round trip on a Behringer UMC22 with Behringer's free UMC driver installed. WASAPI works with no driver but with more latency. JUCE supports both; ASIO needs Steinberg's ASIO SDK (free, separate licence) at build time. |
 | FFT (Denoise) | `juce::dsp::FFT` or PFFFT/KissFFT | Replaces Apple's vDSP. |
 | Effects | `juce::dsp` (IIR filters, Compressor, NoiseGate, DelayLine, Reverb) or hand-written biquads | Replaces Apple's AU effects. Values to match are in §4. |
-| Settings | `juce::PropertiesFile` in `%APPDATA%\Recorder` | Replaces UserDefaults. |
+| Settings | `juce::PropertiesFile` in `%APPDATA%\Timbra` | Replaces UserDefaults. |
 
 **JUCE licence:** free under AGPLv3, or a paid licence for closed-source distribution. Decide this
 before starting.
@@ -29,10 +29,10 @@ effects chain take far more hand-written code. JUCE is recommended.
 
 1. Install Visual Studio 2022 with "Desktop development with C++", plus CMake 3.22+.
 2. Get JUCE (git clone or zip) and, for ASIO, the Steinberg ASIO SDK.
-3. Use a `CMakeLists.txt` with `juce_add_gui_app(Recorder ...)`, and set `JUCE_ASIO=1` plus the ASIO
+3. Use a `CMakeLists.txt` with `juce_add_gui_app(Timbra ...)`, and set `JUCE_ASIO=1` plus the ASIO
    SDK include path.
 4. `cmake -B build -G "Visual Studio 17 2022"`, then `cmake --build build --config Release`. The .exe
-   lands in `build/Recorder_artefacts/Release/`.
+   lands in `build/Timbra_artefacts/Release/`.
 5. To ship, run an installer tool (Inno Setup or WiX) over that folder. Code-sign the .exe if it
    will be given to other people, or SmartScreen will warn on first run.
 
@@ -166,7 +166,7 @@ behind a voice, and also removes instruments, so it's for speech and singing.
 
 - **On Windows, use the same project's official Windows build:**
   `deep-filter-0.5.6-x86_64-pc-windows-msvc.exe` from github.com/Rikorose/DeepFilterNet/releases/tag/v0.5.6.
-  Ship it next to Recorder.exe and run it as a child process (`CreateProcess`, or `juce::ChildProcess`).
+  Ship it next to Timbra.exe and run it as a child process (`CreateProcess`, or `juce::ChildProcess`).
 - **For real-time use or no child process:** link `libDF` (the project's Rust library, C API in
   `libDF/src/capi.rs`: `df_create`, `df_process_frame`, `df_free`). That needs a Rust toolchain at
   build time.
@@ -229,7 +229,7 @@ and length (same fades, the track's volume and pan); the original track is muted
 Engine: demucs.cpp (MIT, plain C++ with Eigen, builds on Windows with MSVC or clang) running
 `ggml-model-htdemucs-4s-f16.bin`, which works at **44.1 kHz stereo**: convert the clip region there,
 separate, convert each stem back to 48 kHz, cut or pad to the clip's exact length, write 24-bit stereo.
-Recorder's wrapper is `Tools/stems/recorder_stems.cpp` (raw float in, raw float per source out,
+Timbra's wrapper is `Tools/stems/recorder_stems.cpp` (raw float in, raw float per source out,
 progress lines on stdout); the same file compiles on Windows. Use about half the performance cores as
 workers and keep the BLAS single-threaded, or the workers fight each other.
 

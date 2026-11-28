@@ -228,7 +228,7 @@ struct ShortcutsEditor: View {
                     if action != ShortcutAction.allCases.last { Divider() }
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 10).fill(.white))
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
             if let (lost, got) = shortcuts.lastDisplaced {
                 Text("That key was used by “\(lost.title)”, so it moved to “\(got.title)”. “\(lost.title)” has no key now.")

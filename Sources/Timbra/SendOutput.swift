@@ -12,7 +12,7 @@ final class SendTapUnit: AUAudioUnit {
     static let desc = AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: 0x726E_6464 /* rndd */,
                                                 componentManufacturer: 0x5263_6472 /* Rcdr */, componentFlags: 0, componentFlagsMask: 0)
     static let registered: Void = {
-        AUAudioUnit.registerSubclass(SendTapUnit.self, as: desc, name: "Recorder: Send", version: 1)
+        AUAudioUnit.registerSubclass(SendTapUnit.self, as: desc, name: "Timbra: Send", version: 1)
     }()
 
     /// Set right after creation; read on the render thread.

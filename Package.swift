@@ -2,9 +2,9 @@
 import PackageDescription
 
 let package = Package(
-    name: "Recorder",
+    name: "Timbra",
     platforms: [.macOS("15.0")],
     targets: [
-        .executableTarget(name: "Recorder", path: "Sources/Recorder")
+        .executableTarget(name: "Timbra", path: "Sources/Timbra")
     ]
 )

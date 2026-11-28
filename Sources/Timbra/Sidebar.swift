@@ -25,7 +25,7 @@ struct TrackCard: View {
                     .frame(width: 14, height: 22).contentShape(Rectangle())
                     .draggable(track.id.uuidString) {
                         Text(track.name).font(.system(size: 13, weight: .semibold)).padding(8)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(.white))
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card))
                     }
                     .help("Drag onto another track to move this one there")
                 Text("\(n + 1)").font(.system(size: 12, weight: .bold)).foregroundStyle(color)
@@ -54,7 +54,7 @@ struct TrackCard: View {
                         Circle().fill(track.armed ? Theme.record : Theme.secondary.opacity(0.35)).padding(6)
                     }
                     .frame(width: 26, height: 26)
-                    .background(Circle().fill(.white))
+                    .background(Circle().fill(Theme.card))
                     .contentShape(Circle())
                 }
                 .buttonStyle(.plain).disabled(session.isRecording)
@@ -68,7 +68,7 @@ struct TrackCard: View {
                         .font(.system(size: 12, weight: .semibold))
                         .frame(width: 26, height: 26)
                         .foregroundStyle(track.monitor ? .white : Theme.text)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(track.monitor ? Theme.purple : .white))
+                        .background(RoundedRectangle(cornerRadius: 7).fill(track.monitor ? Theme.purple : Theme.card))
                         .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(track.monitor ? .clear : Theme.border))
                 }
                 .buttonStyle(.plain)
@@ -236,7 +236,7 @@ struct TrackInspector: View {
             Text(title).font(.system(size: 11, weight: .medium))
                 .padding(.horizontal, 8).frame(height: 22)
                 .foregroundStyle(on ? .white : Theme.text)
-                .background(Capsule().fill(on ? Theme.purple : .white))
+                .background(Capsule().fill(on ? Theme.purple : Theme.card))
                 .overlay(Capsule().strokeBorder(editing ? Theme.purple.opacity(0.5) : (on ? .clear : Theme.border), lineWidth: editing ? 2 : 1))
         }
         .buttonStyle(.plain)
@@ -386,7 +386,7 @@ struct BandSlider: View {
             let y = { (g: Float) in CGFloat((r.upperBound - g) / (r.upperBound - r.lowerBound)) * (h - 10) + 5 }
             let mid = y(0), pos = y(gain)
             ZStack(alignment: .top) {
-                Capsule().fill(Color.black.opacity(0.08)).frame(width: 3)
+                Capsule().fill(Theme.text.opacity(0.1)).frame(width: 3)
                 Rectangle().fill(Theme.border).frame(width: 9, height: 1).offset(y: mid)
                 Rectangle().fill(Theme.purple.opacity(0.55)).frame(width: 3, height: abs(pos - mid)).offset(y: min(pos, mid))
                 Circle().fill(gain == 0 ? .white : Theme.purple).frame(width: 10, height: 10)

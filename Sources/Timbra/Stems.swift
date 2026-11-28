@@ -46,7 +46,7 @@ enum Stems {
         case notInstalled, failed(String)
         var errorDescription: String? {
             switch self {
-            case .notInstalled: "Split Stems isn't installed in this copy of Recorder. Rebuild it with build.sh while online."
+            case .notInstalled: "Split Stems isn't installed in this copy of Timbra. Rebuild it with build.sh while online."
             case .failed(let why): "Couldn't split the stems. \(why)"
             }
         }

@@ -39,7 +39,7 @@ struct Inspector: View {
         }
         .frame(width: Layout.inspectorWidth)
         .frame(maxHeight: .infinity)
-        .background(Color.white)
+        .background(Theme.card)
         .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: 1) }
         .onAppear { tab = Self.tab(for: session.workspace) }
         .onChange(of: session.workspace) { _, w in tab = Self.tab(for: w) }
@@ -159,7 +159,7 @@ struct TrackPanel: View {
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                 }
                 .padding(.horizontal, 8).frame(height: 26)
-                .background(RoundedRectangle(cornerRadius: 6).fill(.white)).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.border))
+                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.border))
                 .contentShape(Rectangle())
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
@@ -229,7 +229,7 @@ struct TrackPanel: View {
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 8).frame(height: 34)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(.white))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border))
                     if openFX == fx { EffectSettingsView(track: track, fx: fx) }
                 }
@@ -249,7 +249,7 @@ struct PanelToggle: View {
             Label(title, systemImage: icon).font(.system(size: 12, weight: .medium)).lineLimit(1)
                 .frame(maxWidth: .infinity).frame(height: 30)
                 .foregroundStyle(on ? .white : Theme.text)
-                .background(RoundedRectangle(cornerRadius: 8).fill(on ? tint : .white))
+                .background(RoundedRectangle(cornerRadius: 8).fill(on ? tint : Theme.card))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(on ? .clear : Theme.border))
                 .contentShape(RoundedRectangle(cornerRadius: 8))
         }
@@ -352,7 +352,7 @@ struct PanelAction: View {
                 Spacer()
             }
             .padding(.horizontal, 10).frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 8).fill(.white))
+            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border))
             .opacity(enabled ? 1 : 0.45)
             .contentShape(RoundedRectangle(cornerRadius: 8))

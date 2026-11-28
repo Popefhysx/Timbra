@@ -127,7 +127,7 @@ final class Session: ObservableObject {
         let device = sendOutputUID.flatMap { uid in outputs.first { $0.id == uid } }
         guard let device else {
             try? playback.setSend(nil)
-            if sendOutputUID != nil { problem = "The send output isn't connected. Recorder will send to it again when it's back." }
+            if sendOutputUID != nil { problem = "The send output isn't connected. Timbra will send to it again when it's back." }
             return
         }
         if device.objectID == playback.currentOutputDevice {
@@ -550,7 +550,7 @@ final class Session: ObservableObject {
         }
         withMicrophoneAccess { [self] granted in
             guard granted else {
-                problem = "Recorder can't use the microphone. Allow it in System Settings › Privacy & Security › Microphone."
+                problem = "Timbra can't use the microphone. Allow it in System Settings › Privacy & Security › Microphone."
                 completion?(false); return
             }
             do {
@@ -665,7 +665,7 @@ final class Session: ObservableObject {
         if isRecording { return }
         withMicrophoneAccess { [self] granted in
             guard granted else {
-                problem = "Recorder can't use the microphone. Allow it in System Settings › Privacy & Security › Microphone."
+                problem = "Timbra can't use the microphone. Allow it in System Settings › Privacy & Security › Microphone."
                 return
             }
             do { try openInput(); problem = nil } catch { problem = error.localizedDescription }
@@ -794,8 +794,18 @@ final class Session: ObservableObject {
 
     // MARK: files
 
-    static let projectsRoot = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Recorder")
+    /// ~/Music/Timbra. Projects made while the app was called Recorder are moved there from
+    /// ~/Music/Recorder the first time (not while a take waits to be recovered from the old place).
+    static let projectsRoot: URL = {
+        let fm = FileManager.default
+        let music = fm.urls(for: .musicDirectory, in: .userDomainMask)[0]
+        let new = music.appendingPathComponent("Timbra"), old = music.appendingPathComponent("Recorder")
+        if !fm.fileExists(atPath: new.path), fm.fileExists(atPath: old.path),
+           UserDefaults.standard.string(forKey: "pendingRecordingFolder") == nil {
+            try? fm.moveItem(at: old, to: new)
+        }
+        return fm.fileExists(atPath: new.path) || !fm.fileExists(atPath: old.path) ? new : old
+    }()
     static let stampFormatter: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH.mm.ss"; return f
     }()
@@ -948,7 +958,7 @@ final class Session: ObservableObject {
         try? FileManager.default.removeItem(at: marker)
         if recovered > 0 {
             try? save()
-            problem = "Recorder closed unexpectedly during a take. \(recovered) recording\(recovered == 1 ? " was" : "s were") recovered and put back on the timeline."
+            problem = "Timbra closed unexpectedly during a take. \(recovered) recording\(recovered == 1 ? " was" : "s were") recovered and put back on the timeline."
         }
         return recovered
     }
@@ -996,7 +1006,7 @@ final class Session: ObservableObject {
                         target = t.id
                     }
                 }
-                self.problem = failures.isEmpty ? nil : "Couldn't import \(failures.joined(separator: ", ")). Recorder reads WAV, AIFF, MP3, M4A, CAF and FLAC."
+                self.problem = failures.isEmpty ? nil : "Couldn't import \(failures.joined(separator: ", ")). Timbra reads WAV, AIFF, MP3, M4A, CAF and FLAC."
                 if !results.isEmpty { try? self.save() }
                 completion?(!results.isEmpty)
             }
@@ -1027,7 +1037,7 @@ final class Session: ObservableObject {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.message = "Choose a Recorder project folder"
+        panel.message = "Choose a Timbra project folder"
         panel.directoryURL = Self.projectsRoot
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do { try open(url) } catch { problem = "Couldn't open that folder as a project: \(error.localizedDescription)" }

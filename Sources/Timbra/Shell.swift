@@ -32,7 +32,7 @@ struct TopBar: View {
 
     var body: some View {
         ZStack {
-            Color.white.gesture(WindowDragGesture())
+            Theme.card.gesture(WindowDragGesture())
             HStack(spacing: 8) {
                 Color.clear.frame(width: fullScreen ? 0 : 66, height: 1)   // room for the window buttons
                 WorkspaceTabs()
@@ -97,7 +97,7 @@ struct ExportButton: View {
         } label: {
             Label("Export", systemImage: "square.and.arrow.up").font(.system(size: 14, weight: .medium))
                 .padding(.horizontal, 14).frame(height: 40)
-                .background(Capsule().fill(.white)).overlay(Capsule().strokeBorder(Theme.border))
+                .background(Capsule().fill(Theme.card)).overlay(Capsule().strokeBorder(Theme.border))
                 .contentShape(Capsule())
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
@@ -115,7 +115,7 @@ struct CircleIconButton: View {
             Image(systemName: icon).font(.system(size: 16))
                 .foregroundStyle(on ? Theme.purple : Theme.text)
                 .frame(width: 40, height: 40)
-                .background(Circle().fill(on ? Theme.lavender : .white))
+                .background(Circle().fill(on ? Theme.lavender : Theme.card))
                 .overlay(Circle().strokeBorder(Theme.border))
                 .contentShape(Circle())
         }
@@ -143,7 +143,7 @@ struct ToolRibbon: View {
             .padding(.horizontal, 16).padding(.vertical, 8)
         }
         .frame(height: 66)
-        .background(Color.white)
+        .background(Theme.card)
         .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
@@ -324,7 +324,7 @@ struct TempoField: View {
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         }
         .padding(.horizontal, 10).frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: 8).fill(.white)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border))
+        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border))
         .help("Tempo and beats per bar")
     }
 }
@@ -360,7 +360,7 @@ struct RibbonLabel: View {
         }
         .foregroundStyle(on ? tint : Theme.text)
         .padding(.horizontal, title.isEmpty ? 8 : 11).frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: 8).fill(on ? tint.opacity(0.12) : .white))
+        .background(RoundedRectangle(cornerRadius: 8).fill(on ? tint.opacity(0.12) : Theme.card))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(on ? tint.opacity(0.35) : Theme.border))
         .opacity(enabled ? 1 : 0.4)
         .contentShape(RoundedRectangle(cornerRadius: 8))
@@ -418,7 +418,7 @@ struct StatusBar: View {
         .font(.system(size: 11))
         .padding(.horizontal, 16)
         .frame(height: 28)
-        .background(Color.white)
+        .background(Theme.card)
         .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
         .onAppear(perform: measure)
         .onReceive(refresh) { _ in measure() }

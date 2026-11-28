@@ -21,7 +21,7 @@ enum VoiceClean {
         case notInstalled, failed(String)
         var errorDescription: String? {
             switch self {
-            case .notInstalled: "Voice Clean isn't installed in this copy of Recorder. Rebuild it with build.sh while online."
+            case .notInstalled: "Voice Clean isn't installed in this copy of Timbra. Rebuild it with build.sh while online."
             case .failed(let why): "Voice Clean couldn't process this recording. \(why)"
             }
         }

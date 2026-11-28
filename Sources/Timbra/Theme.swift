@@ -1,29 +1,56 @@
 import SwiftUI
 
-/// Colours from the designer's handoff (Recorder Developer Handoff v1.0, light theme).
+/// Colours from the designer's handoff (Recorder Developer Handoff v1.0), light and dark. Each one
+/// follows the window's appearance (Settings › Appearance: System, Light or Dark).
 enum Theme {
-    static func hex(_ v: UInt32) -> Color {
-        Color(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+    static func hex(_ v: UInt32) -> Color { Color(nsColor: ns(v)) }
+    private static func ns(_ v: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
     }
-    static let purple = hex(0x5E45F5)                 // accent
-    static let purpleHover = hex(0x4E37E6)
-    static let purpleSoft = hex(0x5E45F5).opacity(0.12)
-    static let lavender = hex(0xF0EDFF)                // accent soft
-    static let background = hex(0xF9F9FB)
-    static let muted = hex(0xF3F3F7)
-    static let card = Color.white
-    static let border = hex(0xE5E5EB)
-    static let text = hex(0x1C1C29)
-    static let secondary = hex(0x737385)
-    static let record = hex(0xF2292E)
-    static let mute = hex(0xFF9500)
-    static let solo = hex(0xF2B31A)
-    static let meterGreen = hex(0x33CC59)
-    static let meterYellow = hex(0xFAD91A)
-    static let mixGreen = hex(0x35A879)
-    /// Clip and waveform colours, by track (cycling).
-    static let waveforms = [hex(0x7358F6), hex(0x5488E8), hex(0x35A879), hex(0xD58B43)]
+    /// `light` normally, `dark` in dark mode.
+    static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
+        let l = ns(light), d = ns(dark)
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? d : l
+        })
+    }
+    static let purple = dynamic(0x5E45F5, 0x9A87FF)             // accent
+    static let purpleHover = dynamic(0x4E37E6, 0xB0A2FF)
+    static let purpleSoft = purple.opacity(0.12)
+    static let lavender = dynamic(0xF0EDFF, 0x302A4D)           // accent soft
+    static let background = dynamic(0xF9F9FB, 0x17181D)
+    static let muted = dynamic(0xF3F3F7, 0x30333D)
+    static let card = dynamic(0xFFFFFF, 0x22242B)               // surface
+    static let border = dynamic(0xE5E5EB, 0x3A3D48)
+    static let text = dynamic(0x1C1C29, 0xF3F3F7)
+    static let secondary = dynamic(0x737385, 0xA5A8B6)
+    static let record = dynamic(0xF2292E, 0xFF4650)
+    static let mute = dynamic(0xFF9500, 0xF2A83B)
+    static let solo = dynamic(0xF2B31A, 0xE9BD43)
+    static let meterGreen = dynamic(0x33CC59, 0x38C981)
+    static let meterYellow = dynamic(0xFAD91A, 0xF2D34D)
+    static let meterRed = dynamic(0xF2292E, 0xFF5962)
+    static let mixGreen = dynamic(0x35A879, 0x4CC38F)
+    /// Clip and waveform colours, by track (cycling); a little brighter in dark mode.
+    static let waveforms = [dynamic(0x7358F6, 0x8F79FF), dynamic(0x5488E8, 0x6FA0F2), dynamic(0x35A879, 0x4CC38F), dynamic(0xD58B43, 0xE6A25E)]
     static func trackColor(_ index: Int) -> Color { waveforms[((index % waveforms.count) + waveforms.count) % waveforms.count] }
+}
+
+/// Settings › Appearance.
+enum AppearanceMode: String, CaseIterable, Identifiable {
+    case system = "System", light = "Light", dark = "Dark"
+    var id: String { rawValue }
+    var scheme: ColorScheme? { switch self { case .system: nil; case .light: .light; case .dark: .dark } }
+    static let key = "appearance"
+
+    /// Sets the whole app's appearance, so menus, popovers and sheets match the window.
+    static func apply(_ raw: String) {
+        switch AppearanceMode(rawValue: raw) ?? .system {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
 }
 
 enum Layout {
@@ -58,7 +85,7 @@ struct Chip: View {
                 .frame(minWidth: size, minHeight: size)
                 .padding(.horizontal, label.count > 1 ? 4 : 0)
                 .foregroundStyle(on ? .white : Theme.text)
-                .background(RoundedRectangle(cornerRadius: size * 0.28).fill(on ? onColor : Color.white))
+                .background(RoundedRectangle(cornerRadius: size * 0.28).fill(on ? onColor : Theme.card))
                 .overlay(RoundedRectangle(cornerRadius: size * 0.28).strokeBorder(on ? .clear : Theme.border))
         }
         .buttonStyle(.plain)
@@ -68,15 +95,16 @@ struct Chip: View {
 /// Round transport button.
 struct RoundButton<Label: View>: View {
     var size: CGFloat = 46
-    var fill: Color = .white
+    /// nil = a plain surface-coloured button with a border.
+    var fill: Color? = nil
     let action: () -> Void
     @ViewBuilder let label: Label
     var body: some View {
         Button(action: action) {
             label
                 .frame(width: size, height: size)
-                .background(Circle().fill(fill).shadow(color: .black.opacity(fill == .white ? 0.12 : 0.25), radius: 5, y: 2))
-                .overlay(Circle().strokeBorder(fill == .white ? Theme.border : .clear))
+                .background(Circle().fill(fill ?? Theme.card).shadow(color: .black.opacity(fill == nil ? 0.12 : 0.25), radius: 5, y: 2))
+                .overlay(Circle().strokeBorder(fill == nil ? Theme.border : .clear))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -103,10 +131,10 @@ struct LevelMeter: View {
         GeometryReader { geo in
             let db = 20 * log10(max(Double(level), 1e-6))
             let frac = max(0, min(1, (db + 60) / 60))
-            let gradient = LinearGradient(colors: [Theme.meterGreen, Theme.meterGreen, Theme.meterYellow, Theme.record],
+            let gradient = LinearGradient(colors: [Theme.meterGreen, Theme.meterGreen, Theme.meterYellow, Theme.meterRed],
                                           startPoint: vertical ? .bottom : .leading, endPoint: vertical ? .top : .trailing)
             ZStack(alignment: vertical ? .bottom : .leading) {
-                Capsule().fill(Color.black.opacity(0.07))
+                Capsule().fill(Theme.text.opacity(0.08))
                 Capsule().fill(gradient)
                     .mask(alignment: vertical ? .bottom : .leading) {
                         Rectangle().frame(width: vertical ? nil : geo.size.width * frac,

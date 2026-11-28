@@ -37,7 +37,7 @@ struct TimelineArea: View {
                         visibleX = rect.minX
                         visibleWidth = rect.width
                     }
-                    .background(Color.white.opacity(0.55))
+                    .background(Theme.card.opacity(0.55))
                     .overlay(alignment: .leading) { Rectangle().fill(Theme.border).frame(width: 1) }
                 }
                 .frame(minHeight: geo.size.height, alignment: .top)
@@ -320,7 +320,7 @@ struct ClipView: View {
             if let done = c.processing, !done.isEmpty {
                 Label(done.summary, systemImage: "sparkles").font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Theme.purple).padding(.horizontal, 6).frame(height: 16)
-                    .background(Capsule().fill(.white.opacity(0.85)))
+                    .background(Capsule().fill(Theme.card.opacity(0.85)))
                     .offset(x: 18, y: h - 22).allowsHitTesting(false)
             }
             fadeHandle(.fadeIn).offset(x: min(w - 14, c.fadeIn * pps + 3), y: 3)

@@ -112,7 +112,7 @@ struct ProcessSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             note("AI that keeps the voice and turns everything else down, steady or not: noise, room, and also claps and instruments, so it's for vocals and speech.")
             if VoiceClean.tool == nil {
-                note("Voice Clean isn't installed in this copy of Recorder. Rebuild it with build.sh while online.").foregroundStyle(Theme.record)
+                note("Voice Clean isn't installed in this copy of Timbra. Rebuild it with build.sh while online.").foregroundStyle(Theme.record)
             }
             slider("Strength", value: Binding(get: { Double(s.voiceStrength) }, set: { s.voiceStrength = Float($0) }),
                    in: 10...Double(VoiceClean.maxStrength),

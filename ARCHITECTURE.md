@@ -1,10 +1,10 @@
-# ARCHITECTURE — Recorder
+# ARCHITECTURE — Timbra
 
 Native macOS multitrack recorder (SwiftUI + AVAudioEngine). A desktop app: no server, no database,
 no network. The Windows port guide is `docs/WINDOWS-PORTING.md`.
 
 ```yaml
-project: Recorder
+project: Timbra
 tagline: Light multitrack recorder for one person and one audio interface
 status: wip
 stack: [Swift, SwiftUI, AVAudioEngine, CoreAudio, Accelerate]
@@ -81,7 +81,7 @@ flows:
 **Project format:** a folder with `project.json` + `Audio/*.wav`, specified in
 `docs/WINDOWS-PORTING.md` §7.
 
-**Design tokens:** colours, sizes and shared controls are in `Sources/Recorder/Theme.swift`
+**Design tokens:** colours, sizes and shared controls are in `Sources/Timbra/Theme.swift`
 (`Theme`, `Layout`, `Chip`, `RoundButton`, `LevelMeter`, `FlowPills`), with the values from the
 designer's handoff (`docs/design/`). Views use those, not raw values.
 
@@ -91,5 +91,5 @@ inspector toggle) → `ToolRibbon` (tools for `Session.workspace`: Record / Edit
 `TransportBar` → `StatusBar`. Switching workspace changes only the ribbon and inspector; starting a
 recording switches to Record. Files: `Shell.swift`, `Inspector.swift`, `ContentView.swift`.
 
-**Tests:** `Recorder --selftest <log>`. It runs the real engine end to end and must end with
+**Tests:** `Timbra --selftest <log>`. It runs the real engine end to end and must end with
 `RESULT: PASS`.

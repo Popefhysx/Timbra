@@ -12,7 +12,7 @@ enum Importer {
         guard k > 0, let outFormat = AVAudioFormat(standardFormatWithSampleRate: Formats.rate, channels: AVAudioChannelCount(k)),
               let pickFormat = AVAudioFormat(standardFormatWithSampleRate: inFormat.sampleRate, channels: AVAudioChannelCount(k)),
               let converter = AVAudioConverter(from: pickFormat, to: outFormat)
-        else { throw RecorderError.message("\(source.lastPathComponent) isn't an audio format Recorder can read.") }
+        else { throw RecorderError.message("\(source.lastPathComponent) isn't an audio format Timbra can read.") }
         let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: Formats.rate, AVNumberOfChannelsKey: k,
                                        AVLinearPCMBitDepthKey: 24, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
         let output = try AVAudioFile(forWriting: dest, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)

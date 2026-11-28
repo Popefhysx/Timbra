@@ -1,13 +1,13 @@
-# Recorder: interface spec for redesign
+# Timbra: interface spec for redesign
 
 > **Superseded for layout:** this was the brief for the redesign. The design that came back,
 > [design/Recorder-Developer-Handoff.md](design/Recorder-Developer-Handoff.md), is what the app now follows.
 
-This file is everything a visual designer needs to redesign Recorder's look **without access to
+This file is everything a visual designer needs to redesign Timbra's look **without access to
 the code**. It describes every screen, control and state as the app is today, plus the rules a
 new design has to keep. The developer builds the new design into the app afterwards.
 
-## 1. What Recorder is
+## 1. What Timbra is
 
 A simple multitrack audio recorder for one person with one audio interface: a smaller, friendlier
 Studio One. You record voice or instruments onto tracks, edit and clean up the clips, mix, and

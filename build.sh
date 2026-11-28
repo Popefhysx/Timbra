@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Builds Recorder.app into ./build.noindex and, with --install, copies it to ~/Applications.
-# Self-test after installing:  open -W ~/Applications/Recorder.app --args --selftest /tmp/recorder-selftest.txt
+# Builds Timbra.app into ./build.noindex and, with --install, copies it to ~/Applications.
+# Self-test after installing:  open -W ~/Applications/Timbra.app --args --selftest /tmp/recorder-selftest.txt
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -67,10 +67,10 @@ if [[ "$(uname -m)" == arm64 ]]; then
 fi
 
 swift build -c release
-app=build.noindex/Recorder.app   # .noindex keeps Spotlight/Launchpad from listing a second copy
+app=build.noindex/Timbra.app   # .noindex keeps Spotlight/Launchpad from listing a second copy
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp .build/release/Recorder "$app/Contents/MacOS/Recorder"
+cp .build/release/Timbra "$app/Contents/MacOS/Timbra"
 cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 [[ -x $dfn ]] && cp "$dfn" "$app/Contents/MacOS/deep-filter"
 if [[ -x $stems && -f $stems_model ]]; then
@@ -83,10 +83,10 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Recorder</string>
-    <key>CFBundleDisplayName</key><string>Recorder</string>
+    <key>CFBundleName</key><string>Timbra</string>
+    <key>CFBundleDisplayName</key><string>Timbra</string>
     <key>CFBundleIdentifier</key><string>org.pope.recorder</string>
-    <key>CFBundleExecutable</key><string>Recorder</string>
+    <key>CFBundleExecutable</key><string>Timbra</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
@@ -95,7 +95,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
     <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Recorder records your audio interface or microphone onto tracks.</string>
+    <string>Timbra records your audio interface or microphone onto tracks.</string>
 </dict>
 </plist>
 PLIST
@@ -112,7 +112,8 @@ echo "built $app"
 
 if [[ "${1:-}" == "--install" ]]; then
     mkdir -p ~/Applications
-    rm -rf ~/Applications/Recorder.app
+    rm -rf ~/Applications/Timbra.app
+    rm -rf ~/Applications/Recorder.app      # the app's old name
     cp -R "$app" ~/Applications/
-    echo "installed ~/Applications/Recorder.app"
+    echo "installed ~/Applications/Timbra.app"
 fi

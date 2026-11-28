@@ -1,9 +1,10 @@
 import SwiftUI
 
 @main
-struct RecorderApp: App {
+struct TimbraApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var session = Session()
+    @AppStorage(AppearanceMode.key) private var appearance = AppearanceMode.system.rawValue
 
     init() {
         if let i = CommandLine.arguments.firstIndex(of: "--selftest") {
@@ -17,7 +18,7 @@ struct RecorderApp: App {
     }
 
     var body: some Scene {
-        Window("Recorder", id: "main") {
+        Window("Timbra", id: "main") {
             ContentView()
                 .environmentObject(session)
                 .environmentObject(session.clock)
@@ -86,6 +87,9 @@ struct RecorderApp: App {
                 }
                 Button(session.showInspector ? "Hide Inspector" : "Show Inspector") { session.showInspector.toggle() }
                     .keyboardShortcut("i", modifiers: [.command, .option])
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(AppearanceMode.allCases) { Text($0.rawValue).tag($0.rawValue) }
+                }
                 Divider()
             }
             CommandMenu("Transport") {

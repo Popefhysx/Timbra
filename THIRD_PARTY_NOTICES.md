@@ -2,7 +2,7 @@
 
 ## DeepFilterNet (Voice Clean)
 
-Recorder bundles the `deep-filter` command-line tool from DeepFilterNet v0.5.6
+Timbra bundles the `deep-filter` command-line tool from DeepFilterNet v0.5.6
 (https://github.com/Rikorose/DeepFilterNet), unmodified, with its built-in DeepFilterNet3 model.
 `build.sh` downloads it from that project's GitHub release and checks its SHA-256 before use.
 
@@ -33,7 +33,7 @@ DeepFilterNet is dual-licensed under the MIT License and the Apache License 2.0.
 Split Stems runs Meta's Demucs v4 model (htdemucs, 4 sources; https://github.com/facebookresearch/demucs,
 MIT License, Copyright (c) Meta Platforms, Inc. and affiliates) through demucs.cpp
 (https://github.com/sevagh/demucs.cpp, MIT License), built by `build.sh` at commit
-4edae497a114de1ccb17ac9b4a2b8fc0144714d7 into the `recorder-stems` tool together with Recorder's own
+4edae497a114de1ccb17ac9b4a2b8fc0144714d7 into the `recorder-stems` tool together with Timbra's own
 wrapper (Tools/stems/recorder_stems.cpp). The converted weights (ggml-model-htdemucs-4s-f16.bin) come
 from https://huggingface.co/datasets/Retrobear/demucs.cpp and are checked against their SHA-256.
 
@@ -62,5 +62,5 @@ from https://huggingface.co/datasets/Retrobear/demucs.cpp and are checked agains
 ## Eigen (used to build the stem separator)
 
 Eigen (https://eigen.tuxfamily.org) is licensed under the Mozilla Public License 2.0
-(https://www.mozilla.org/MPL/2.0/). Recorder uses it unmodified; its source is available from
+(https://www.mozilla.org/MPL/2.0/). Timbra uses it unmodified; its source is available from
 https://gitlab.com/libeigen/eigen at commit dd8c71e62852b2fe429edb6682ac91fd1c578a26.

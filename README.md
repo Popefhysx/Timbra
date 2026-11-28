@@ -1,4 +1,4 @@
-# Recorder
+# Timbra
 
 A light multitrack recorder for macOS: record several tracks from an audio interface, edit and mix
 them, and export a WAV or M4A. A smaller Studio One, built for one person with one interface.
@@ -11,7 +11,7 @@ them, and export a WAV or M4A. A smaller Studio One, built for one person with o
   (20 Hz – 20 kHz), compressor, delay (tempo-synced) and reverb. Master plugins: up to 6 Audio Unit effects
   (Waves, SonoBus, Apple's, any AU) on the live output, each with its own window, bypass and saved
   settings. SonoBus there sends everything you hear to a phone. Exports don't include them yet.
-- **Also Send To:** a second output gets a copy of everything Recorder plays (after the master
+- **Also Send To:** a second output gets a copy of everything Timbra plays (after the master
   plugins), for example a virtual cable (BlackHole, Loopback) that vMix, OBS or a call app uses as
   its input, while you keep listening on headphones.
 - **Clean up:** Denoise learns a noise print (automatically, or from the loop region) and removes
@@ -22,6 +22,8 @@ them, and export a WAV or M4A. A smaller Studio One, built for one person with o
 - **Split Stems:** right-click a clip › Split Stems separates it with Meta's Demucs model, offline,
   into Vocals + Music or Vocals, Drums, Bass and Other, each on a new track lined up with the clip
   (the original track is muted). About 2–3 minutes per minute of audio on an M-series Mac.
+- **Looks:** light and dark themes (Settings › Appearance: System, Light or Dark), with the
+  designer's colours for both.
 - **Keys:** Space play/pause, Return back to the start (also mid-take), ⇧Return to the end, ← / → 5 s,
   R record, I listen (the headphones button: hear your input live), ⇧I input on/off, L loop, K metronome, G snap, S split, Delete. All changeable in
   Keyboard Shortcuts (⌘,).
@@ -36,7 +38,7 @@ Clean, plus demucs.cpp, Eigen and the Demucs model (84 MB, SHA-256 checked) for 
 builds the stem separator with clang. Offline, the app still builds without them. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ```sh
-./build.sh              # builds build.noindex/Recorder.app
+./build.sh              # builds build.noindex/Timbra.app
 ./build.sh --install    # and copies it to ~/Applications
 ```
 
@@ -46,8 +48,8 @@ the microphone permission across rebuilds), otherwise ad-hoc.
 ## Tests
 
 ```sh
-build.noindex/Recorder.app/Contents/MacOS/Recorder --selftest /tmp/selftest.txt
-build.noindex/Recorder.app/Contents/MacOS/Recorder --inputcheck /tmp/inputcheck.txt
+build.noindex/Timbra.app/Contents/MacOS/Timbra --selftest /tmp/selftest.txt
+build.noindex/Timbra.app/Contents/MacOS/Timbra --inputcheck /tmp/inputcheck.txt
 ```
 
 `--selftest` runs the real engine end to end (recording from the current input, live playback,

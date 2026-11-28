@@ -1,7 +1,7 @@
 import AppKit
 import AVFoundation
 
-/// `Recorder --selftest <log>`: records a few seconds from the default input through the real
+/// `Timbra --selftest <log>`: records a few seconds from the default input through the real
 /// Session code, checks the take isn't silent, plays it back live, then checks mixer controls,
 /// effects, edits, export and save/open by rendering a test tone offline and measuring the result.
 enum SelfTest {
@@ -184,7 +184,7 @@ enum SelfTest {
             ring.peek { sent = $0 }
             check(frames > Int(Formats.rate * 0.5) && sent > 0.2 && main.master > 0.2,
                   String(format: "the send gets a copy of the output (%d frames, peak %.3f) and the main output still plays", frames, sent))
-            check(!onMain { PluginCatalog.effects().contains { $0.name.contains("Recorder: Send") } }, "the send isn't listed as a plugin")
+            check(!onMain { PluginCatalog.effects().contains { $0.name.contains("Timbra: Send") } }, "the send isn't listed as a plugin")
             let removed = onMain { () -> Bool in
                 session.playback.master.setSend(nil)
                 let e = session.playback.engine
@@ -882,7 +882,7 @@ enum SelfTest {
     }
 }
 
-/// `Recorder --inputcheck <log>`: opens every input device for a few seconds and logs the peak
+/// `Timbra --inputcheck <log>`: opens every input device for a few seconds and logs the peak
 /// level of each channel, so you can tell whether a mic on a given input is reaching the Mac.
 enum InputCheck {
     static func start(logPath: String) {
