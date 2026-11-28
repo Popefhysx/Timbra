@@ -211,13 +211,7 @@ struct MasterPluginsView: View {
                 Image(systemName: "puzzlepiece.extension").foregroundStyle(Theme.purple)
                 Text("Master Plugins").font(.system(size: embedded ? 14 : 15, weight: .semibold))
             }
-            Text("Audio Unit effects on everything you hear: playback, live monitoring and the click. Use SonoBus here to hear it on your phone. Exports don't include them.")
-                .font(.system(size: 11)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
-
             let list = session.project.masterPlugins
-            if list.isEmpty {
-                Text("No plugins yet.").font(.system(size: 12)).foregroundStyle(Theme.secondary)
-            }
             ForEach(Array(list.enumerated()), id: \.element.id) { i, p in
                 HStack(spacing: 8) {
                     Toggle("", isOn: Binding(get: { !p.bypass }, set: { on in session.setPluginBypass(p.id, !on) }))
@@ -253,10 +247,16 @@ struct MasterPluginsView: View {
                     }
                 }
             } label: {
-                Label("Add Plugin", systemImage: "plus")
+                Label("Add Plugin", systemImage: "plus").font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.purple)
+                    .padding(.horizontal, 10).frame(height: 28)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border))
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
             }
-            .fixedSize()
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .disabled(list.count >= Session.maxMasterPlugins)
+            .help("Audio Unit effects on everything you hear (Waves, SonoBus, Apple…). Not included in exports yet.")
         }
         .padding(embedded ? 0 : 16)
         .frame(width: embedded ? nil : 340)
