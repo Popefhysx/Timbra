@@ -803,6 +803,27 @@ enum SelfTest {
         try Exporter.render(mix, audioFolder: folder.appendingPathComponent("Audio"), to: wav, format: .wav)
         let w = try Exporter.analyze(wav)
         check(w.channels == 2 && w.peak > 0.1, String(format: "WAV export: %.2f s, 2 ch, peak %.3f at %@", Double(w.frames) / Formats.rate, w.peak, wav.path))
+        // Exports go through the master plugins (with their settings), except bypassed ones.
+        do {
+            let hp = AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_HighPassFilter,
+                                               componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
+            if let component = AVAudioUnitComponentManager.shared().components(matching: hp).first {
+                let probe = AVAudioUnitEffect(audioComponentDescription: hp)
+                probe.auAudioUnit.parameterTree?.allParameters.first { $0.address == 0 }?.value = 10000
+                var plugin = MasterPlugin(component)
+                plugin.state = probe.auAudioUnit.fullState.flatMap { try? PropertyListSerialization.data(fromPropertyList: $0, format: .binary, options: 0) }
+                var withPlugin = mix; withPlugin.masterPlugins = [plugin]
+                let filtered = try Exporter.render(withPlugin, audioFolder: folder.appendingPathComponent("Audio"),
+                                                   to: root.appendingPathComponent("Mix plugin.wav"), format: .wav)
+                plugin.bypass = true
+                var bypassed = mix; bypassed.masterPlugins = [plugin]
+                let passed = try Exporter.render(bypassed, audioFolder: folder.appendingPathComponent("Audio"),
+                                                 to: root.appendingPathComponent("Mix bypassed.wav"), format: .wav)
+                check(filtered.skipped.isEmpty && filtered.rms < w.rms * 0.5 && abs(passed.rms - w.rms) < w.rms * 0.02,
+                      String(format: "exports include the master plugins with their settings, and leave out bypassed ones (rms %.3f → %.3f; bypassed %.3f)",
+                             w.rms, filtered.rms, passed.rms))
+            }
+        }
         let m4a = root.appendingPathComponent("Mix.m4a")
         try Exporter.render(mix, audioFolder: folder.appendingPathComponent("Audio"), to: m4a, format: .m4a)
         let m = try Exporter.analyze(m4a)

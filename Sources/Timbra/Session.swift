@@ -1066,13 +1066,17 @@ final class Session: ObservableObject {
         panel.allowedContentTypes = [format == .wav ? .wav : .mpeg4Audio]
         panel.nameFieldStringValue = (isUntitled ? "Mix" : folder!.lastPathComponent) + "." + format.rawValue
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let project = self.project
-        problem = "Exporting…"
+        var project = self.project
+        project.masterPlugins = playback.master.withState(project.masterPlugins)   // the plugins' current settings
+        problem = project.masterPlugins.contains { !$0.bypass && !$0.liveOnly } ? "Exporting through the master plugins…" : "Exporting…"
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try Exporter.render(project, audioFolder: audio, to: url, format: format) }
             DispatchQueue.main.async {
                 switch result {
-                case .success: self.problem = nil; NSWorkspace.shared.activateFileViewerSelecting([url])
+                case .success(let stats):
+                    self.problem = stats.skipped.isEmpty ? nil
+                        : "Exported, but without \(stats.skipped.joined(separator: ", ")): it couldn't be loaded for exporting."
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
                 case .failure(let e): self.problem = "Export failed: \(e.localizedDescription)"
                 }
             }

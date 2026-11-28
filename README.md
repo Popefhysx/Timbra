@@ -10,7 +10,7 @@ them, and export a WAV or M4A. A smaller Studio One, built for one person with o
 - **Mix:** volume, pan, mute, solo, master. Per track: noise gate + hum filter + low cut, a 9-band EQ
   (20 Hz – 20 kHz), compressor, delay (tempo-synced) and reverb. Master plugins: up to 6 Audio Unit effects
   (Waves, SonoBus, Apple's, any AU) on the live output, each with its own window, bypass and saved
-  settings. SonoBus there sends everything you hear to a phone. Exports don't include them yet.
+  settings. SonoBus there sends everything you hear to a phone. Exports go through them too (with their current settings, latency-corrected), except switched-off plugins and SonoBus.
 - **Also Send To:** a second output gets a copy of everything Timbra plays (after the master
   plugins), for example a virtual cable (BlackHole, Loopback) that vMix, OBS or a call app uses as
   its input, while you keep listening on headphones.

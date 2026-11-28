@@ -23,6 +23,9 @@ struct MasterPlugin: Codable, Equatable, Identifiable {
         manufacturer = c.audioComponentDescription.componentManufacturer
     }
 
+    /// Plugins that only make sense live (SonoBus streams to other devices); left out of exports.
+    var liveOnly: Bool { maker.localizedCaseInsensitiveContains("sonosaurus") || name.localizedCaseInsensitiveContains("sonobus") }
+
     var description: AudioComponentDescription {
         AudioComponentDescription(componentType: type, componentSubType: subtype, componentManufacturer: manufacturer,
                                   componentFlags: 0, componentFlagsMask: 0)
@@ -256,7 +259,7 @@ struct MasterPluginsView: View {
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .disabled(list.count >= Session.maxMasterPlugins)
-            .help("Audio Unit effects on everything you hear (Waves, SonoBus, Apple…). Not included in exports yet.")
+            .help("Audio Unit effects on everything you hear (Waves, SonoBus, Apple…). Exports include them, except SonoBus and any that are switched off.")
         }
         .padding(embedded ? 0 : 16)
         .frame(width: embedded ? nil : 340)

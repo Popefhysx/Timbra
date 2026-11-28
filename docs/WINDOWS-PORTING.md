@@ -238,7 +238,7 @@ workers and keep the BLAS single-threaded, or the workers fight each other.
 - **Master plugins:** up to 6 effects between the master mix and the output, in order, each with
   bypass, its own editor window and its state saved in the project. On Windows host **VST3** with
   `juce::AudioPluginFormatManager` (Waves and SonoBus ship VST3) and save `getStateInformation()`
-  as base64. Live only; exports don't include them yet.
+  as base64. Exports render through fresh instances with the saved state (skip bypassed and SonoBus), drop the plugins' total latency from the start and extend the end by their tail (max 5 s).
 - **Also Send To:** a copy of the final output (after the plugins) goes to a second output
   device while the main output keeps playing. The Mac app copies each buffer into a lock-free ring
   in the real-time callback and a second device plays it, resampling and absorbing clock drift
