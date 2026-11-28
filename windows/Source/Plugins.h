@@ -14,7 +14,7 @@ namespace timbra
 /// load that plugin).
 struct PluginEntry
 {
-    juce::String id, name, maker, format, identifier, state;   // state: base64 of getStateInformation
+    juce::String id, name, maker, format, identifier, state;   // state: standard base64 (the Mac decodes it as Data)
     bool bypass = false;
     juce::var raw;                                              // the stored object, to keep fields we don't know
 
@@ -27,6 +27,8 @@ struct PluginEntry
     /// `list` with its hosted entries replaced by `entries` (Mac entries stay where they are).
     static juce::var replaceHosted (const juce::var& list, const std::vector<PluginEntry>& entries);
     static std::vector<PluginEntry> exportable (const std::vector<PluginEntry>&);
+    static juce::String encodeState (const juce::MemoryBlock&);
+    static juce::MemoryBlock decodeState (const juce::String&);
     static constexpr size_t maxCount = 6;
 };
 
@@ -42,8 +44,6 @@ public:
     void process (juce::AudioBuffer<float>& buffer, int n) const;
     int latencySamples() const;
     double tailSeconds() const;
-    bool empty() const { return items.empty(); }
-    const std::vector<Item>& all() const { return items; }
 
     static constexpr double maxTail = 10;
 
@@ -83,7 +83,7 @@ private:
     juce::File cache;
     juce::ThreadPool scanner { 1 };
     std::atomic<bool> scanning { false };
-    std::map<juce::String, std::shared_ptr<juce::AudioProcessor>> loaded;   // null: couldn't load, don't retry
+    std::map<juce::String, std::shared_ptr<juce::AudioProcessor>> loaded;   // null: couldn't load (retried after a rescan)
     std::set<juce::String> pending;
     std::map<juce::String, std::unique_ptr<PluginWindow>> windows;
     std::vector<PluginEntry> wantedNow;

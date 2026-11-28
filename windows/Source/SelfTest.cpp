@@ -274,6 +274,10 @@ int runSelfTest (const juce::File& logFile)
         check (saved.size() == 3 && macKept && vst.getProperty ("note", {}) == "kept" && (int) vst.getProperty ("type", 1) == 0 && ! (bool) vst.getProperty ("bypass", true)
                && vst.getProperty ("format", {}) == "VST3" && vst.getProperty ("state", {}) == "AAEC" && saved[2].getProperty ("id", {}).toString().isNotEmpty(),
                "plugin edits keep the Mac's Audio Unit entries unchanged and every VST3 field, with zero FourCCs the Mac decodes");
+        const juce::uint8 bytes[] { 0, 1, 2, 0xfb, 0xff };
+        juce::MemoryBlock block (bytes, sizeof (bytes));
+        check (PluginEntry::encodeState (block) == "AAEC+/8=" && PluginEntry::decodeState ("AAEC+/8=") == block,
+               "plugin settings are saved as standard base64, which the Mac reads");
     }
 
     // Also Send To: the ring across clocks (drift, 44.1 kHz and 48 kHz) and block sizes

@@ -12,8 +12,8 @@ bool setUp (juce::AudioProcessor& p, const PluginEntry& entry, double rate, int 
         for (int i = 0; i < p.getBusCount (input); ++i)
             (input ? layout.inputBuses : layout.outputBuses).add (i == 0 ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::disabled());
     if (! p.setBusesLayout (layout)) return false;
-    juce::MemoryBlock state;
-    if (state.fromBase64Encoding (entry.state) && state.getSize() > 0) p.setStateInformation (state.getData(), (int) state.getSize());
+    auto state = PluginEntry::decodeState (entry.state);
+    if (state.getSize() > 0) p.setStateInformation (state.getData(), (int) state.getSize());
     p.setRateAndBufferSizeDetails (rate, block);
     p.prepareToPlay (rate, block);
     return true;
@@ -42,6 +42,19 @@ juce::var PluginEntry::toVar() const
     o->setProperty ("identifier", identifier);
     if (state.isEmpty()) o->removeProperty ("state"); else o->setProperty ("state", state);
     return v;
+}
+
+juce::String PluginEntry::encodeState (const juce::MemoryBlock& data)
+{
+    juce::MemoryOutputStream out;
+    juce::Base64::convertToBase64 (out, data.getData(), data.getSize());
+    return out.toString();
+}
+
+juce::MemoryBlock PluginEntry::decodeState (const juce::String& text)
+{
+    juce::MemoryOutputStream out;
+    return juce::Base64::convertFromBase64 (out, text) ? out.getMemoryBlock() : juce::MemoryBlock();
 }
 
 std::optional<PluginEntry> PluginEntry::fromVar (const juce::var& v)
@@ -189,7 +202,7 @@ std::vector<PluginEntry> PluginRack::withState (std::vector<PluginEntry> entries
         {
             juce::MemoryBlock state;
             it->second->getStateInformation (state);
-            e.state = state.toBase64Encoding();
+            e.state = PluginEntry::encodeState (state);
         }
     return entries;
 }
@@ -285,6 +298,8 @@ void PluginRack::scan()
             if (auto parsed = juce::parseXML (xml)) weak->known.recreateFromXml (*parsed);
             weak->saveCache();
             weak->scanning = false;
+            for (auto it = weak->loaded.begin(); it != weak->loaded.end();)
+                it = it->second == nullptr ? weak->loaded.erase (it) : std::next (it);
             if (weak->onChange) weak->onChange();
         });
     });
