@@ -8,14 +8,17 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar()
-            Divider()
+            ToolRibbon()
             HStack(spacing: 0) {
                 TimelineArea(focusKeys: { keysFocused = true })
-                MasterPanel()
-                    .padding(.vertical, 14).padding(.trailing, 14).padding(.leading, 6)
+                    .overlay(alignment: .bottom) { ProblemToast() }
+                if session.showInspector {
+                    Inspector()
+                        .transition(.move(edge: .trailing))
+                }
             }
-            .overlay(alignment: .bottom) { ProblemToast() }
             TransportBar()
+            StatusBar()
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(Theme.background)
@@ -41,75 +44,6 @@ struct ContentView: View {
 }
 
 // MARK: top bar
-
-struct TopBar: View {
-    @EnvironmentObject private var session: Session
-    @State private var showSettings = false
-    @State private var fullScreen = NSApp.windows.contains { $0.styleMask.contains(.fullScreen) }
-
-    var body: some View {
-        ZStack {
-            Color.white.gesture(WindowDragGesture())
-            HStack(spacing: 12) {
-                Color.clear.frame(width: fullScreen ? 0 : 60, height: 1)   // room for the window buttons
-                Spacer(minLength: 12)
-                ModeTabs().fixedSize()
-                Spacer(minLength: 12)
-                SaveControls()
-                InputPicker()
-                InputSwitch()
-                OutputPicker()
-                Button { showSettings.toggle() } label: {
-                    Image(systemName: "gearshape").font(.system(size: 17))
-                        .frame(width: 40, height: 40)
-                        .background(Circle().fill(.white)).overlay(Circle().strokeBorder(Theme.border))
-                }
-                .buttonStyle(.plain)
-                .popover(isPresented: $showSettings, arrowEdge: .bottom) { SettingsPopover() }
-            }
-            .padding(.horizontal, 18)
-        }
-        .frame(height: 64)
-        .padding(.top, 2)
-        // Full screen hides the window buttons, so drop the space kept for them.
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in fullScreen = true }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in fullScreen = false }
-    }
-}
-
-struct ModeTabs: View {
-    @EnvironmentObject private var session: Session
-    var body: some View {
-        HStack(spacing: 4) {
-            tab("Editor", "waveform", selected: true) {}
-            tab("Split", "scissors", selected: false) { session.splitAtPlayhead() }
-                .help("Split the selected clip (or the clips on the selected track) at the playhead — S")
-            Menu {
-                Button("Export Mix as WAV…") { session.runExportPanel(.wav) }
-                Button("Export Mix as M4A…") { session.runExportPanel(.m4a) }
-            } label: {
-                Label("Export", systemImage: "square.and.arrow.up").font(.system(size: 15, weight: .medium))
-                    .padding(.horizontal, 14).frame(height: 38)
-            }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-            .help("Make one finished audio file of the mix, to share or upload. Save keeps the project itself, with every track, so you can keep editing.")
-        }
-        .padding(4)
-        .background(Capsule().fill(Theme.background))
-        .overlay(Capsule().strokeBorder(Theme.border))
-    }
-
-    private func tab(_ title: String, _ icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon).font(.system(size: 15, weight: selected ? .semibold : .medium))
-                .padding(.horizontal, 14).frame(height: 38)
-                .foregroundStyle(selected ? .white : Theme.text)
-                .background(Capsule().fill(selected ? Theme.purple : .clear))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-}
 
 /// Save button plus a menu for the other project actions.
 struct SaveControls: View {
@@ -169,21 +103,21 @@ struct InputPicker: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: session.inputOff ? "mic.slash" : "mic").font(.system(size: 15))
-                Text(label).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                Text(label.count > 18 ? String(label.prefix(17)) + "…" : label).font(.system(size: 13, weight: .medium)).lineLimit(1)
                 InputMeters()
                 Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
             }
-            .padding(.horizontal, 16).frame(height: 40)
+            .padding(.horizontal, 12).frame(height: 40)
             .background(Capsule().fill(.white)).overlay(Capsule().strokeBorder(Theme.border))
             .contentShape(Capsule())
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .layoutPriority(1)
-        .help("Input device. Recorder reconnects to it if it drops out and comes back.")
+        .help("Input: \(label). Recorder reconnects to it if it drops out and comes back.")
     }
 
     private var label: String {
-        if let uid = session.preferredInputUID, !session.devices.contains(where: { $0.id == uid }) { return "Input missing — using default" }
+        if let uid = session.preferredInputUID, !session.devices.contains(where: { $0.id == uid }) { return "Default (yours is missing)" }
         if let d = session.activeDevice { return d.name }
         return "Built-in / Default Input"
     }
@@ -258,7 +192,7 @@ struct InputMeters: View {
                 ForEach(Array(levels.inputs.prefix(2).enumerated()), id: \.offset) { i, level in
                     HStack(spacing: 4) {
                         Text("\(i + 1)").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.secondary)
-                        LevelMeter(level: level, vertical: false).frame(width: 64, height: 6)
+                        LevelMeter(level: level, vertical: false).frame(width: 40, height: 6)
                     }
                 }
             }
@@ -351,12 +285,13 @@ struct TransportBar: View {
             Rectangle().fill(Theme.border).frame(width: 1, height: 40).padding(.horizontal, 10)
             TimeDisplay()
             Spacer(minLength: 16)
-            TempoControls()
+            // Hidden when the window is too narrow; Record's tool ribbon has the same controls.
+            ViewThatFits(in: .horizontal) { TempoControls(); Color.clear.frame(width: 0, height: 1) }
             Spacer(minLength: 16)
 
             Image(systemName: "speaker.wave.2").font(.system(size: 17)).foregroundStyle(Theme.text)
             Slider(value: Gain.binding(Binding(get: { session.project.masterVolume }, set: { session.project.masterVolume = $0 })))
-                .frame(minWidth: 80, maxWidth: 160)
+                .frame(minWidth: 60, maxWidth: 130)
                 .help("Master volume")
             Button { session.toggleLoop() } label: {
                 Image(systemName: "repeat").font(.system(size: 17, weight: .semibold))
@@ -368,9 +303,18 @@ struct TransportBar: View {
             .buttonStyle(.plain)
             .help(Shortcuts.shared.hint("Loop", .loop) + ". Set the loop range in Settings or with ⌘[ and ⌘].")
             .padding(.leading, 12)
+            HStack(spacing: 4) {
+                Button { session.zoom(by: 1 / 1.5) } label: { Image(systemName: "minus").frame(width: 22, height: 22).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).help("Zoom out (⌘-)")
+                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                Button { session.zoom(by: 1.5) } label: { Image(systemName: "plus").frame(width: 22, height: 22).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).help("Zoom in (⌘=)")
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.leading, 8)
         }
         .padding(.horizontal, 22)
-        .frame(height: 84)
+        .frame(height: 78)
         .background(Color.white)
         .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
@@ -453,47 +397,6 @@ struct TimeDisplay: View {
         let t = abs(time)
         let m = Int(t) / 60, s = Int(t) % 60, ms = Int((t - floor(t)) * 1000)
         return String(format: "%@%d:%02d.%03d", time < -0.0005 ? "-" : "", m, s, ms)
-    }
-}
-
-// MARK: master
-
-struct MasterPanel: View {
-    @EnvironmentObject private var session: Session
-    @EnvironmentObject private var levels: Levels
-    @State private var showPlugins = false
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Text("Master").font(.system(size: 17, weight: .bold))
-            let plugins = session.project.masterPlugins
-            Button { showPlugins.toggle() } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "puzzlepiece.extension").font(.system(size: 11))
-                    Text(plugins.isEmpty ? "Plugins" : "Plugins \(plugins.filter { !$0.bypass }.count)")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .foregroundStyle(plugins.contains { !$0.bypass } ? .white : Theme.text)
-                .padding(.horizontal, 10).frame(height: 26)
-                .background(Capsule().fill(plugins.contains { !$0.bypass } ? Theme.purple : .white))
-                .overlay(Capsule().strokeBorder(plugins.contains { !$0.bypass } ? .clear : Theme.border))
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .help("Audio Unit plugins on the master output, such as SonoBus to hear everything on your phone")
-            .popover(isPresented: $showPlugins, arrowEdge: .leading) { MasterPluginsView().environmentObject(session) }
-            HStack(alignment: .bottom, spacing: 10) {
-                VerticalFader(gain: Binding(get: { session.project.masterVolume }, set: { session.project.masterVolume = $0 }))
-                LevelMeter(level: levels.master.0).frame(width: 9)
-                LevelMeter(level: levels.master.1).frame(width: 9)
-            }
-            .frame(maxHeight: .infinity)
-            Text(Gain.dbText(session.project.masterVolume)).font(.system(size: 14).monospacedDigit())
-        }
-        .padding(.vertical, 22)
-        .frame(width: Layout.masterWidth)
-        .frame(maxHeight: .infinity)
-        .card(radius: 16)
     }
 }
 

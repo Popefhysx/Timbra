@@ -62,8 +62,10 @@ same projects.
 
 ## Redesigning the interface
 
-[docs/UI-SPEC.md](docs/UI-SPEC.md) describes every screen, control, state and color for a designer
-working without the code. One design covers both the Mac app and the Windows port.
+The interface follows the designer's handoff in [docs/design/](docs/design/Recorder-Developer-Handoff.md):
+three workspaces (Record, Edit, Mix) that change only the tool ribbon and the inspector, a persistent
+timeline and transport, and a status bar. Its SVG icons are in `docs/design/icons` for the Windows
+port. [docs/UI-SPEC.md](docs/UI-SPEC.md) is the brief the designer worked from.
 
 ## Windows
 

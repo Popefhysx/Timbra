@@ -202,12 +202,14 @@ final class PluginWindows: NSObject, NSWindowDelegate {
 struct MasterPluginsView: View {
     @EnvironmentObject private var session: Session
     @State private var catalog: [AVAudioUnitComponent] = []
+    /// Inside the inspector: no fixed width or outer padding.
+    var embedded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "puzzlepiece.extension").foregroundStyle(Theme.purple)
-                Text("Master Plugins").font(.system(size: 15, weight: .semibold))
+                Text("Master Plugins").font(.system(size: embedded ? 14 : 15, weight: .semibold))
             }
             Text("Audio Unit effects on everything you hear: playback, live monitoring and the click. Use SonoBus here to hear it on your phone. Exports don't include them.")
                 .font(.system(size: 11)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
@@ -256,8 +258,8 @@ struct MasterPluginsView: View {
             .fixedSize()
             .disabled(list.count >= Session.maxMasterPlugins)
         }
-        .padding(16)
-        .frame(width: 340)
+        .padding(embedded ? 0 : 16)
+        .frame(width: embedded ? nil : 340)
         .onAppear { catalog = PluginCatalog.effects() }
     }
 }

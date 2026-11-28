@@ -1,15 +1,29 @@
 import SwiftUI
 
+/// Colours from the designer's handoff (Recorder Developer Handoff v1.0, light theme).
 enum Theme {
-    static let purple = Color(red: 0.37, green: 0.27, blue: 0.96)
-    static let purpleSoft = Color(red: 0.37, green: 0.27, blue: 0.96).opacity(0.12)
-    static let lavender = Color(red: 0.94, green: 0.93, blue: 1.0)
-    static let background = Color(red: 0.975, green: 0.975, blue: 0.985)
+    static func hex(_ v: UInt32) -> Color {
+        Color(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+    }
+    static let purple = hex(0x5E45F5)                 // accent
+    static let purpleHover = hex(0x4E37E6)
+    static let purpleSoft = hex(0x5E45F5).opacity(0.12)
+    static let lavender = hex(0xF0EDFF)                // accent soft
+    static let background = hex(0xF9F9FB)
+    static let muted = hex(0xF3F3F7)
     static let card = Color.white
-    static let border = Color.black.opacity(0.08)
-    static let text = Color(red: 0.11, green: 0.11, blue: 0.16)
-    static let secondary = Color(red: 0.45, green: 0.45, blue: 0.52)
-    static let record = Color(red: 0.95, green: 0.16, blue: 0.18)
+    static let border = hex(0xE5E5EB)
+    static let text = hex(0x1C1C29)
+    static let secondary = hex(0x737385)
+    static let record = hex(0xF2292E)
+    static let mute = hex(0xFF9500)
+    static let solo = hex(0xF2B31A)
+    static let meterGreen = hex(0x33CC59)
+    static let meterYellow = hex(0xFAD91A)
+    static let mixGreen = hex(0x35A879)
+    /// Clip and waveform colours, by track (cycling).
+    static let waveforms = [hex(0x7358F6), hex(0x5488E8), hex(0x35A879), hex(0xD58B43)]
+    static func trackColor(_ index: Int) -> Color { waveforms[((index % waveforms.count) + waveforms.count) % waveforms.count] }
 }
 
 enum Layout {
@@ -17,6 +31,7 @@ enum Layout {
     static let rulerHeight: CGFloat = 64
     static let rowHeight: CGFloat = 112          // one track: card on the left, lane on the right
     static let masterWidth: CGFloat = 132
+    static let inspectorWidth: CGFloat = 300
 }
 
 extension View {
@@ -88,8 +103,7 @@ struct LevelMeter: View {
         GeometryReader { geo in
             let db = 20 * log10(max(Double(level), 1e-6))
             let frac = max(0, min(1, (db + 60) / 60))
-            let gradient = LinearGradient(colors: [Color(red: 0.2, green: 0.8, blue: 0.35), Color(red: 0.2, green: 0.8, blue: 0.35),
-                                                   Color(red: 0.98, green: 0.85, blue: 0.1), Theme.record],
+            let gradient = LinearGradient(colors: [Theme.meterGreen, Theme.meterGreen, Theme.meterYellow, Theme.record],
                                           startPoint: vertical ? .bottom : .leading, endPoint: vertical ? .top : .trailing)
             ZStack(alignment: vertical ? .bottom : .leading) {
                 Capsule().fill(Color.black.opacity(0.07))

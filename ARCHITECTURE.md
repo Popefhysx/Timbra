@@ -82,8 +82,14 @@ flows:
 `docs/WINDOWS-PORTING.md` §7.
 
 **Design tokens:** colours, sizes and shared controls are in `Sources/Recorder/Theme.swift`
-(`Theme`, `Layout`, `Chip`, `RoundButton`, `LevelMeter`, `FlowPills`). Views use those, not raw
-values.
+(`Theme`, `Layout`, `Chip`, `RoundButton`, `LevelMeter`, `FlowPills`), with the values from the
+designer's handoff (`docs/design/`). Views use those, not raw values.
+
+**Window layout** (handoff v1.0): `TopBar` (workspace tabs, Save, Export, devices, mic, settings,
+inspector toggle) → `ToolRibbon` (tools for `Session.workspace`: Record / Edit / Mix) → timeline
+(track cards + lanes) beside the `Inspector` (Track / Clip / Mix tabs, follows the workspace) →
+`TransportBar` → `StatusBar`. Switching workspace changes only the ribbon and inspector; starting a
+recording switches to Record. Files: `Shell.swift`, `Inspector.swift`, `ContentView.swift`.
 
 **Tests:** `Recorder --selftest <log>`. It runs the real engine end to end and must end with
 `RESULT: PASS`.

@@ -87,6 +87,11 @@ final class Session: ObservableObject {
     @Published var isUntitled = true
     @Published private(set) var savedProject = Project()
     @Published var selection: ClipRef?
+    /// Record, Edit or Mix: changes the tool ribbon and the inspector, nothing else.
+    @Published var workspace: Workspace = .record
+    @Published var showInspector = UserDefaults.standard.object(forKey: "showInspector") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showInspector, forKey: "showInspector") }
+    }
     @Published var selectedTrack: UUID?
     @Published private(set) var isPlaying = false
     @Published private(set) var isRecording = false
@@ -525,6 +530,7 @@ final class Session: ObservableObject {
 
     func toggleRecord() {
         if isRecording { stop(); return }
+        workspace = .record          // recording from Edit or Mix switches to Record; nothing else changes
         record()
     }
 

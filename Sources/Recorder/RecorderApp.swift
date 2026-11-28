@@ -80,6 +80,14 @@ struct RecorderApp: App {
                 Button("Remove Silence Options…") { session.silenceTarget = session.selection }
                     .disabled(session.selection == nil)
             }
+            CommandGroup(before: .sidebar) {
+                ForEach(Workspace.allCases) { w in
+                    Button("\(w.rawValue) Workspace") { session.workspace = w }.keyboardShortcut(w.shortcut)
+                }
+                Button(session.showInspector ? "Hide Inspector" : "Show Inspector") { session.showInspector.toggle() }
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                Divider()
+            }
             CommandMenu("Transport") {
                 Button("Play / Stop") { session.togglePlay() }.keyboardShortcut(.return, modifiers: [.command])
                 Button("Record") { session.toggleRecord() }.keyboardShortcut("r")

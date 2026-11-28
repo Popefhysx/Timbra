@@ -287,10 +287,14 @@ struct ClipView: View {
         let peaks = waveforms.peaks[clip.file] ?? []
         let c = clip
         let boost = sqrt(Double(session.project.tracks.first { $0.id == trackID }?.boostGain ?? 1))
+        let color = Theme.trackColor(session.index(of: trackID) ?? 0)
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 12).fill(Theme.lavender)
+            RoundedRectangle(cornerRadius: 12).fill(color.opacity(0.14))
+            Text((c.file as NSString).deletingPathExtension).font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
+                .lineLimit(1).padding(.horizontal, 10).padding(.top, 5)
+                .frame(width: w, alignment: .leading).allowsHitTesting(false)
             Canvas { ctx, size in
-                drawPeaks(ctx, size: size, peaks: peaks, fileStart: c.offset, pps: pps, color: Theme.purple) { t in
+                drawPeaks(ctx, size: size, peaks: peaks, fileStart: c.offset, pps: pps, color: color) { t in
                     var g = boost
                     if c.fadeIn > 0, t < c.fadeIn { g *= t / c.fadeIn }
                     if c.fadeOut > 0, t > c.duration - c.fadeOut { g *= max(0, (c.duration - t) / c.fadeOut) }
@@ -301,10 +305,10 @@ struct ClipView: View {
                 if c.fadeOut > 0 {
                     fade.move(to: CGPoint(x: size.width - c.fadeOut * pps, y: 0)); fade.addLine(to: CGPoint(x: size.width, y: size.height))
                 }
-                ctx.stroke(fade, with: .color(Theme.purple.opacity(0.6)), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                ctx.stroke(fade, with: .color(color.opacity(0.7)), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
             }
             .allowsHitTesting(false)
-            RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Theme.purple : .clear, lineWidth: 1.5)
+            RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? color : color.opacity(0.25), lineWidth: selected ? 2 : 1)
                 .allowsHitTesting(false)
 
             // Edge handles trim, corner dots set fades.

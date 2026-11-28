@@ -11,6 +11,10 @@ struct TrackCard: View {
         let selected = session.selectedTrack == track.id
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
+                let n = (session.index(of: track.id) ?? 0)
+                Text("\(n + 1)").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.trackColor(n))
+                    .frame(width: 22, height: 22)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Theme.trackColor(n).opacity(0.14)))
                 TextField("Name", text: $track.name).textFieldStyle(.plain).font(.system(size: 15, weight: .semibold))
                 Menu {
                     Section("Mono") {
@@ -109,11 +113,7 @@ struct TrackInspector: View {
     @State private var editing: FX? = nil
     @State private var confirmDelete = false
 
-    enum FX: String, CaseIterable { case gate = "Gate", eq = "EQ", comp = "Comp", reverb = "Verb", delay = "Delay"
-        var icon: String {
-            switch self { case .gate: "door.left.hand.closed"; case .eq: "number"; case .comp: "chart.line.uptrend.xyaxis"; case .reverb: "waveform"; case .delay: "repeat" }
-        }
-    }
+    typealias FX = TrackFX
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -173,19 +173,8 @@ struct TrackInspector: View {
 
     private var anyFX: Bool { track.eq.enabled || track.comp.enabled || track.reverb.enabled || track.delay.enabled || track.gate.active }
 
-    private func isOn(_ fx: FX) -> Bool {
-        switch fx { case .gate: track.gate.active; case .eq: track.eq.enabled; case .comp: track.comp.enabled; case .reverb: track.reverb.enabled; case .delay: track.delay.enabled }
-    }
-
-    private func setOn(_ fx: FX, _ on: Bool) {
-        switch fx {
-        case .gate: if on { track.gate.enabled = true } else { track.gate = GateSettings() }
-        case .eq: track.eq.enabled = on
-        case .comp: track.comp.enabled = on
-        case .reverb: track.reverb.enabled = on
-        case .delay: track.delay.enabled = on
-        }
-    }
+    private func isOn(_ fx: FX) -> Bool { track.isOn(fx) }
+    private func setOn(_ fx: FX, _ on: Bool) { track.setOn(fx, on) }
 
     /// Off → on and show its settings; on and showing → off; on but hidden → show.
     private func tap(_ fx: FX) {
@@ -205,7 +194,41 @@ struct TrackInspector: View {
         .buttonStyle(.plain)
     }
 
-    @ViewBuilder private func settings(_ fx: FX) -> some View {
+    private func settings(_ fx: FX) -> some View { EffectSettingsView(track: $track, fx: fx) }
+}
+
+/// The five track effects, in the order they're shown.
+enum TrackFX: String, CaseIterable {
+    case gate = "Gate", eq = "EQ", comp = "Comp", reverb = "Verb", delay = "Delay"
+    var icon: String {
+        switch self { case .gate: "door.left.hand.closed"; case .eq: "number"; case .comp: "chart.line.uptrend.xyaxis"; case .reverb: "waveform"; case .delay: "repeat" }
+    }
+    var longName: String {
+        switch self { case .gate: "Noise Gate"; case .eq: "EQ (9-Band)"; case .comp: "Compressor"; case .reverb: "Reverb"; case .delay: "Delay (Sync)" }
+    }
+}
+
+extension Track {
+    func isOn(_ fx: TrackFX) -> Bool {
+        switch fx { case .gate: gate.active; case .eq: eq.enabled; case .comp: comp.enabled; case .reverb: reverb.enabled; case .delay: delay.enabled }
+    }
+    mutating func setOn(_ fx: TrackFX, _ on: Bool) {
+        switch fx {
+        case .gate: if on { gate.enabled = true } else { gate = GateSettings() }
+        case .eq: eq.enabled = on
+        case .comp: comp.enabled = on
+        case .reverb: reverb.enabled = on
+        case .delay: delay.enabled = on
+        }
+    }
+    var anyFX: Bool { TrackFX.allCases.contains { isOn($0) } }
+}
+
+/// One effect's settings, in a lavender panel (track popover and inspector).
+struct EffectSettingsView: View {
+    @Binding var track: Track
+    let fx: TrackFX
+    var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             switch fx {
             case .gate:
