@@ -7,7 +7,7 @@ name: Windows build
 
 on:
   push:
-    branches: [main, windows-port]
+    branches: [main, "windows-*"]
     paths: ["windows/**", ".github/workflows/windows-release.yml"]
     tags: ["v*"]
   workflow_dispatch:
