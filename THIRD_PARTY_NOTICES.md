@@ -64,3 +64,10 @@ from https://huggingface.co/datasets/Retrobear/demucs.cpp and are checked agains
 Eigen (https://eigen.tuxfamily.org) is licensed under the Mozilla Public License 2.0
 (https://www.mozilla.org/MPL/2.0/). Timbra uses it unmodified; its source is available from
 https://gitlab.com/libeigen/eigen at commit dd8c71e62852b2fe429edb6682ac91fd1c578a26.
+
+## JUCE (Windows version)
+
+The Windows version (`windows/`) is built with JUCE 8 (https://juce.com,
+https://github.com/juce-framework/JUCE), used under the GNU AGPLv3, which is why Timbra is licensed
+under the AGPLv3.
+
