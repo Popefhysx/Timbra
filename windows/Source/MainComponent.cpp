@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "Dialogs.h"
 
 namespace timbra
 {
@@ -424,12 +425,8 @@ public:
 
     void showClipMenu (const ClipRef& ref)
     {
-        auto& s = main.session;
         juce::PopupMenu m;
-        m.addItem ("Split at Playhead", [&s] { s.splitAtPlayhead(); });
-        m.addItem ("Delete Clip", [&s] { s.deleteSelectedClip(); });
-        if (auto* c = s.clip (ref); c != nullptr && (c->fadeIn > 0 || c->fadeOut > 0))
-            m.addItem ("Remove Fades", [&s, ref] { s.updateClip (ref, [] (Clip& c) { c.fadeIn = 0; c.fadeOut = 0; }); });
+        addClipActions (m, main, ref);
         m.showMenuAsync (juce::PopupMenu::Options());
     }
 
@@ -454,6 +451,10 @@ public:
             b->filledWhenOn = true;
             addAndMakeVisible (b);
         }
+        view.setViewedComponent (&body, false);
+        view.setScrollBarsShown (true, false);
+        view.setScrollBarThickness (8);
+        addAndMakeVisible (view);
     }
 
     void followWorkspace (Workspace w) { tab = w == Workspace::record ? 0 : w == Workspace::edit ? 1 : 2; rebuild(); }
@@ -462,7 +463,8 @@ public:
     {
         items.clear();
         labels.clear();
-        y = 54;
+        meters = false;
+        y = 4;
         auto& s = main.session;
         if (tab == 1)
         {
@@ -477,9 +479,21 @@ public:
                 slider ("Fade out", 0, maxFade, c->fadeOut, [this, ref] (double v) { main.session.updateClip (ref, [v] (Clip& c) { c.fadeOut = v; }); },
                         [] (double v) { return juce::String (v, 2) + " s"; });
                 if (c->processing) text ("Clean-up: " + c->processing->summary());
+                heading ("Clean-up");
+                text (c->processing && ! c->processing->isEmpty() ? c->processing->summary() : juce::String ("Original recording"));
+                for (auto fix : { Session::QuickFix::cleanVoice, Session::QuickFix::removeHiss, Session::QuickFix::louder })
+                    button (Session::title (fix), [&s, ref, fix] { s.quickFix (ref, fix); });
+                button ("Remove Silence", [&s, ref] { s.removeSilenceAutomatically (ref); });
+                button ("Custom Clean Up...", [this, ref] { showCustomCleanUp (main, ref); });
+                button ("Remove Silence Options...", [this, ref] { showSilenceOptions (main, ref); });
+                if (c->originalFile.isNotEmpty()) button ("Undo All Clean-Up", [&s, ref] { s.removeProcessing (ref); });
+                heading ("Split Stems");
+                button ("Vocals + Music", [&s, ref] { s.splitStems (ref, Stems::Mode::vocalsAndMusic); });
+                button ("Vocals, Drums, Bass, Other", [&s, ref] { s.splitStems (ref, Stems::Mode::four); });
+                if (! Stems::available()) text ("Split Stems isn't installed in this copy of Timbra.");
+                y += 6;
                 button ("Split at Playhead", [&s] { s.splitAtPlayhead(); });
                 button ("Delete Clip", [&s] { s.deleteSelectedClip(); });
-                text ("Clean-up, Remove Silence and Split Stems come in the next update.");
             }
             else
             {
@@ -499,8 +513,8 @@ public:
         }
         if (tab == 0 || (tab == 2 && s.targetTrack() != nullptr))
             trackControls();
-        resized();
-        repaint();
+        body.setSize (width(), y + 20);
+        body.repaint();
     }
 
     void paint (juce::Graphics& g) override
@@ -509,12 +523,18 @@ public:
         g.fillAll (p.surface);
         g.setColour (p.border);
         g.drawVerticalLine (0, 0, (float) getHeight());
+    }
+
+    void paintBody (juce::Graphics& g)
+    {
+        auto& p = main.pal();
+        g.fillAll (p.surface);
         for (auto& l : labels) { g.setColour (l.heading ? p.text : p.secondary); g.setFont (font (l.heading ? 15.0f : 12.0f, l.heading)); g.drawFittedText (l.text, l.bounds, juce::Justification::topLeft, 3); }
         if (tab == 2 && meters)
         {
             auto [l, r] = main.session.engine.masterLevel();
-            drawMeter (g, { 80, (float) meterY, (float) getWidth() - 100, 6 }, l, p);
-            drawMeter (g, { 80, (float) meterY + 14, (float) getWidth() - 100, 6 }, r, p);
+            drawMeter (g, { 80, (float) meterY, (float) width() - 100, 6 }, l, p);
+            drawMeter (g, { 80, (float) meterY + 14, (float) width() - 100, 6 }, r, p);
         }
     }
 
@@ -522,13 +542,23 @@ public:
     {
         auto w = (getWidth() - 24) / 3;
         for (int i = 0; i < tabs.size(); ++i) tabs[i]->setBounds (12 + i * w, 12, w - 4, 30);
+        view.setBounds (1, 50, getWidth() - 1, getHeight() - 50);
+        if (body.getWidth() != width()) rebuild();
     }
 
 private:
+    struct Body : juce::Component
+    {
+        explicit Body (Inspector& i) : owner (i) {}
+        void paint (juce::Graphics& g) override { owner.paintBody (g); }
+        Inspector& owner;
+    };
+    int width() const { return juce::jmax (100, view.getWidth() - 10); }
+
     struct Text { juce::String text; juce::Rectangle<int> bounds; bool heading; };
 
-    void heading (const juce::String& t) { labels.push_back ({ t, { 14, y, getWidth() - 28, 22 }, true }); y += 30; }
-    void text (const juce::String& t) { labels.push_back ({ t, { 14, y, getWidth() - 28, 34 }, false }); y += 36; }
+    void heading (const juce::String& t) { labels.push_back ({ t, { 14, y, width() - 28, 22 }, true }); y += 30; }
+    void text (const juce::String& t) { labels.push_back ({ t, { 14, y, width() - 28, 34 }, false }); y += 36; }
 
     void slider (const juce::String& label, double lo, double hi, double value, std::function<void (double)> set,
                  std::function<juce::String (double)> show)
@@ -544,10 +574,10 @@ private:
         v->setFont (font (12));
         v->setColour (juce::Label::textColourId, main.pal().text);
         s->onValueChange = [s, v, set, show] { v->setText (show (s->getValue()), juce::dontSendNotification); set (s->getValue()); };
-        s->setBounds (84, y, getWidth() - 160, 26);
-        v->setBounds (getWidth() - 74, y, 60, 26);
-        addAndMakeVisible (s);
-        addAndMakeVisible (v);
+        s->setBounds (84, y, width() - 160, 26);
+        v->setBounds (width() - 74, y, 60, 26);
+        body.addAndMakeVisible (s);
+        body.addAndMakeVisible (v);
         items.add (s);
         items.add (v);
         y += 32;
@@ -558,8 +588,8 @@ private:
     {
         auto* b = new Pill (label, flip, [on] { return on; });
         b->filledWhenOn = true;
-        b->setBounds (14, y, getWidth() - 28, 30);
-        addAndMakeVisible (b);
+        b->setBounds (14, y, width() - 28, 30);
+        body.addAndMakeVisible (b);
         items.add (b);
         y += 36;
     }
@@ -567,8 +597,8 @@ private:
     void button (const juce::String& label, std::function<void()> action)
     {
         auto* b = new Pill (label, action);
-        b->setBounds (14, y, getWidth() - 28, 30);
-        addAndMakeVisible (b);
+        b->setBounds (14, y, width() - 28, 30);
+        body.addAndMakeVisible (b);
         items.add (b);
         y += 36;
     }
@@ -642,7 +672,9 @@ private:
     juce::OwnedArray<Pill> tabs;
     juce::OwnedArray<juce::Component> items;
     std::vector<Text> labels;
-    int tab = 0, y = 54, meterY = 0;
+    int tab = 0, y = 4, meterY = 0;
+    juce::Viewport view;
+    Body body { *this };
     bool meters = false;
 };
 
@@ -871,6 +903,24 @@ void MainComponent::buildRibbon()
             addTool ("Edit", std::make_unique<Pill> ("Delete", [this] { session.deleteSelectedClip(); }));
             addTool ("Edit", std::make_unique<Pill> ("Undo", [this] { session.undo(); }));
             addTool ("Edit", std::make_unique<Pill> ("Redo", [this] { session.redo(); }));
+            {
+                auto withClip = [this] (std::function<void (const ClipRef&)> f)
+                {
+                    return [this, f] { if (session.selection.valid()) f (session.selection); else session.tell ("Select a clip first."); };
+                };
+                addTool ("Clean-up", std::make_unique<Pill> ("Clean Up Voice", withClip ([this] (auto& r) { session.quickFix (r, Session::QuickFix::cleanVoice); })));
+                addTool ("Clean-up", std::make_unique<Pill> ("Remove Hiss & Hum", withClip ([this] (auto& r) { session.quickFix (r, Session::QuickFix::removeHiss); })));
+                addTool ("Clean-up", std::make_unique<Pill> ("Make Louder", withClip ([this] (auto& r) { session.quickFix (r, Session::QuickFix::louder); })));
+                addTool ("Clean-up", std::make_unique<Pill> ("Remove Silence", withClip ([this] (auto& r) { session.removeSilenceAutomatically (r); })));
+                addTool ("Clean-up", std::make_unique<Pill> ("Split Stems", withClip ([this] (auto& r)
+                {
+                    juce::PopupMenu m;
+                    m.addItem ("Vocals + Music", [this, r] { session.splitStems (r, Stems::Mode::vocalsAndMusic); });
+                    m.addItem ("Vocals, Drums, Bass, Other", [this, r] { session.splitStems (r, Stems::Mode::four); });
+                    m.showMenuAsync (juce::PopupMenu::Options());
+                })));
+                addTool ("Clean-up", std::make_unique<Pill> ("Custom...", withClip ([this] (auto& r) { showCustomCleanUp (*this, r); })));
+            }
             addTool ("Timeline", std::make_unique<Pill> ("Snap", [this] { session.edit ([] (Project& p) { p.snap = ! p.snap; }); }, [this] { return session.project().snap; }));
             addTool ("Timeline", std::make_unique<Pill> ("Loop", [this] { session.toggleLoop(); }, [this] { return session.project().loopEnabled; }));
             addTool ("Timeline", std::make_unique<Pill> ("Loop Start Here", [this] { auto t = session.position(); session.edit ([t] (Project& p) { p.loopStart = t; if (p.loopEnd <= t) p.loopEnd = t + 4; }); }));
@@ -1027,6 +1077,12 @@ void MainComponent::timerCallback()
 
 void MainComponent::updateLiveText()
 {
+    if (session.busy())
+    {
+        banner.setText (session.progressLabel + "... " + juce::String ((int) (session.progress.load() * 100)) + "%", juce::dontSendNotification);
+        banner.setVisible (true);
+    }
+    else if (session.problem.isEmpty() && banner.isVisible() && ! bannerClose->isVisible()) banner.setVisible (false);
     timeLabel.setText (formatTime (session.position()) + (getWidth() > 1300 ? " / " + formatTime (session.project().duration()) : juce::String()), juce::dontSendNotification);
     auto free = (session.folder == juce::File() ? Session::projectsRoot().getParentDirectory() : session.folder).getBytesFreeOnVolume();
     statusText = (session.inputOff ? juce::String ("Input off") : session.engine.deviceName())

@@ -2,6 +2,8 @@
 // the project, undo, selection, files, transport and recording. The UI only calls this.
 #pragma once
 #include "Engine.h"
+#include "Cleanup.h"
+#include "Stems.h"
 #include <set>
 
 namespace timbra
@@ -83,6 +85,28 @@ public:
     bool inputOff = false;
     void toggleInput();
 
+    // Clean-up (non-destructive: works from the original recording, which is always kept)
+    enum class QuickFix { cleanVoice, removeHiss, louder };
+    static juce::String title (QuickFix);
+    std::atomic<double> progress { -1 };          // -1 = idle
+    juce::String progressLabel;
+    bool busy() const { return progress.load() >= 0; }
+    void process (const ClipRef& ref, const ClipProcessing& settings, bool noiseFromLoop = false,
+                  std::function<void (bool)> done = {});
+    void quickFix (const ClipRef& ref, QuickFix fix);
+    void removeProcessing (const ClipRef& ref);
+    std::optional<juce::Range<double>> loopNoiseRange (const ClipRef& ref) const;
+
+    // Remove Silence
+    /// (cuts, seconds removed), or nothing while the waveform is still loading.
+    std::optional<std::pair<int, double>> silencePreview (const ClipRef& ref, const SilenceSettings& s) const;
+    void removeSilence (const ClipRef& ref, const SilenceSettings& s);
+    void removeSilenceAutomatically (const ClipRef& ref);
+    float autoSilenceThreshold (const ClipRef& ref) const;
+
+    // Split Stems
+    void splitStems (const ClipRef& ref, Stems::Mode mode);
+
     // Messages for the banner
     juce::String problem;
     void tell (const juce::String& message) { problem = message; sendChangeMessage(); }
@@ -103,6 +127,7 @@ private:
     void publish();
     void finishTakes (std::vector<Engine::TakeResult> results);
     static void carve (Track& t, double start, double end);
+    std::vector<const Clip*> silenceTargets (const ClipRef& ref, const SilenceSettings& s) const;
     static bool convertTo48k (const juce::File& file, juce::String& error);
 };
 } // namespace timbra

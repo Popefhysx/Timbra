@@ -507,3 +507,266 @@ void Session::finishTakes (std::vector<Engine::TakeResult> results)
     sendChangeMessage();
 }
 } // namespace timbra
+
+// MARK: clean-up
+
+namespace timbra
+{
+juce::String Session::title (QuickFix f)
+{
+    switch (f)
+    {
+        case QuickFix::cleanVoice: return "Clean Up Voice";
+        case QuickFix::removeHiss: return "Remove Hiss & Hum";
+        case QuickFix::louder: return "Make Louder";
+    }
+    return {};
+}
+
+std::optional<juce::Range<double>> Session::loopNoiseRange (const ClipRef& ref) const
+{
+    auto* c = clip (ref);
+    if (c == nullptr || proj.loopEnd <= proj.loopStart) return std::nullopt;
+    auto a = juce::jmax (proj.loopStart, c->start), b = juce::jmin (proj.loopEnd, c->end());
+    if (b - a < 0.2) return std::nullopt;
+    return juce::Range<double> (c->offset + a - c->start, c->offset + b - c->start);
+}
+
+void Session::process (const ClipRef& ref, const ClipProcessing& settings, bool noiseFromLoop, std::function<void (bool)> done)
+{
+    auto* c = clip (ref);
+    if (isRecording() || busy() || c == nullptr || folder == juce::File()) { if (done) done (false); return; }
+    if (settings.isEmpty()) { removeProcessing (ref); if (done) done (true); return; }
+    std::optional<juce::Range<double>> range;
+    if (settings.noise == "denoise" && noiseFromLoop)
+    {
+        range = loopNoiseRange (ref);
+        if (! range) { tell ("Put the loop region over a part of this clip that is only noise (at least 0.2 s), then try again."); if (done) done (false); return; }
+    }
+    if (settings.noise == "voiceClean" && VoiceClean::tool() == juce::File())
+    {
+        tell ("Voice Clean isn't installed in this copy of Timbra."); if (done) done (false); return;
+    }
+    auto source = c->originalFile.isNotEmpty() ? c->originalFile : c->file;
+    auto current = c->file;
+    auto base = juce::File::createFileWithoutCheckingPath (source).getFileNameWithoutExtension() + " processed";
+    auto name = base + ".wav";
+    for (int n = 2; audioFolder().getChildFile (name).existsAsFile(); ++n) name = base + " " + juce::String (n) + ".wav";
+    auto src = audioFolder().getChildFile (source), dest = audioFolder().getChildFile (name);
+    progress.store (0);
+    juce::Thread::launch ([this, src, dest, settings, range, source, current, name, done]
+    {
+        auto error = renderProcessing (src, dest, settings, range, [this] (double p) { progress.store (juce::jlimit (0.0, 1.0, p)); });
+        auto data = error.isEmpty() ? AudioData::load (dest) : nullptr;
+        juce::MessageManager::callAsync ([this, error, data, dest, source, current, name, settings, done]
+        {
+            progress.store (-1);
+            if (error.isNotEmpty() || data == nullptr)
+            {
+                dest.deleteFile();
+                tell (error.isNotEmpty() ? error : "The cleaned recording couldn't be read.");
+                if (done) done (false);
+                return;
+            }
+            audioMap[name] = data;
+            edit ([&] (Project& p)
+            {
+                for (auto& t : p.tracks)
+                    for (auto& cl : t.clips)
+                        if (cl.file == current) { cl.file = name; cl.originalFile = source; cl.processing = settings; }
+            }, true);
+            save();
+            if (done) done (true);
+        });
+    });
+}
+
+void Session::quickFix (const ClipRef& ref, QuickFix fix)
+{
+    auto* c = clip (ref);
+    if (c == nullptr) return;
+    if (busy()) { tell ("Still working on the last clean-up. Try again in a moment."); return; }
+    auto s = c->processing.value_or (ClipProcessing());
+    auto before = s;
+    switch (fix)
+    {
+        case QuickFix::cleanVoice: s.noise = "voiceClean"; s.enhance = true; break;
+        case QuickFix::removeHiss: s.noise = "denoise"; break;
+        case QuickFix::louder: s.volume = "normalize"; break;
+    }
+    if (c->processing && s.noise == before.noise && s.enhance == before.enhance && s.volume == before.volume)
+    { tell (title (fix) + " is already on this clip."); return; }
+    progressLabel = fix == QuickFix::cleanVoice ? "Cleaning up the voice" : fix == QuickFix::removeHiss ? "Removing hiss and hum" : "Making it louder";
+    process (ref, s, false, [this] (bool ok) { if (ok) tell ({}); });
+}
+
+void Session::removeProcessing (const ClipRef& ref)
+{
+    auto* c = clip (ref);
+    if (c == nullptr || c->originalFile.isEmpty()) return;
+    auto file = c->file, original = c->originalFile;
+    edit ([&] (Project& p)
+    {
+        for (auto& t : p.tracks)
+            for (auto& cl : t.clips)
+                if (cl.file == file) { cl.file = original; cl.originalFile = {}; cl.processing.reset(); }
+    }, true);
+    loadAudio (original);
+    save();
+}
+
+// MARK: Remove Silence
+
+std::vector<const Clip*> Session::silenceTargets (const ClipRef& ref, const SilenceSettings& s) const
+{
+    std::vector<const Clip*> out;
+    auto i = proj.indexOf (ref.track);
+    if (i < 0) return out;
+    for (auto& c : proj.tracks[(size_t) i].clips) if (s.wholeTrack || c.id == ref.clip) out.push_back (&c);
+    return out;
+}
+
+std::optional<std::pair<int, double>> Session::silencePreview (const ClipRef& ref, const SilenceSettings& s) const
+{
+    int cuts = 0; double seconds = 0;
+    for (auto* c : silenceTargets (ref, s))
+    {
+        auto it = audioMap.find (c->file);
+        if (it == audioMap.end() || it->second == nullptr) return std::nullopt;
+        auto kept = SilenceRemoval::keptRanges (*c, it->second->peaks, s);
+        double total = 0;
+        for (auto& r : kept) total += r.getLength();
+        seconds += c->duration - total;
+        auto leading = ! kept.empty() && kept.front().getStart() > 0, trailing = ! kept.empty() && kept.back().getEnd() < c->duration;
+        cuts += juce::jmax (0, (int) kept.size() - 1) + (leading ? 1 : 0) + (trailing ? 1 : 0);
+        if (kept.empty()) cuts += 1;
+    }
+    return std::make_pair (cuts, seconds);
+}
+
+float Session::autoSilenceThreshold (const ClipRef& ref) const
+{
+    auto* c = clip (ref);
+    if (c == nullptr) return -50;
+    auto it = audioMap.find (c->file);
+    return it == audioMap.end() || it->second == nullptr ? -50.0f : SilenceRemoval::autoThreshold (*c, it->second->peaks);
+}
+
+void Session::removeSilenceAutomatically (const ClipRef& ref)
+{
+    auto* c = clip (ref);
+    if (c == nullptr || audioMap.count (c->file) == 0) { tell ("Still reading this clip's waveform. Try again in a moment."); return; }
+    SilenceSettings s;
+    s.threshold = autoSilenceThreshold (ref);
+    auto preview = silencePreview (ref, s);
+    if (! preview || preview->first == 0) { tell ("No silence long enough to cut in this clip."); return; }
+    removeSilence (ref, s);
+    tell ("Cut " + juce::String (preview->first) + " silent part" + (preview->first == 1 ? "" : "s") + " ("
+          + juce::String (preview->second, 1) + " s). Ctrl+Z to undo.");
+}
+
+void Session::removeSilence (const ClipRef& ref, const SilenceSettings& s)
+{
+    auto ti = proj.indexOf (ref.track);
+    if (isRecording() || ti < 0) return;
+    std::set<juce::String> targets;
+    for (auto* c : silenceTargets (ref, s)) targets.insert (c->id);
+    auto clips = proj.tracks[(size_t) ti].clips;
+    std::sort (clips.begin(), clips.end(), [] (auto& a, auto& b) { return a.start < b.start; });
+    std::vector<Clip> out;
+    std::vector<std::pair<double, double>> removedBefore;     // (at, amount), for closing gaps
+    const double fade = 0.01;
+    for (auto& clip : clips)
+    {
+        auto it = audioMap.find (clip.file);
+        if (targets.count (clip.id) == 0 || it == audioMap.end() || it->second == nullptr) { out.push_back (clip); continue; }
+        auto kept = SilenceRemoval::keptRanges (clip, it->second->peaks, s);
+        if (kept.size() == 1 && kept[0].getStart() == 0 && kept[0].getEnd() == clip.duration) { out.push_back (clip); continue; }
+        double cursor = 0;
+        for (size_t n = 0; n < kept.size(); ++n)
+        {
+            auto& r = kept[n];
+            if (r.getStart() > cursor) removedBefore.push_back ({ clip.start + cursor, r.getStart() - cursor });
+            cursor = r.getEnd();
+            auto piece = clip;
+            if (n > 0) piece.id = juce::Uuid().toDashedString().toUpperCase();
+            piece.start = clip.start + r.getStart();
+            piece.offset = clip.offset + r.getStart();
+            piece.duration = r.getLength();
+            piece.fadeIn = r.getStart() == 0 ? clip.fadeIn : juce::jmin (fade, piece.duration / 4);
+            piece.fadeOut = r.getEnd() >= clip.duration ? clip.fadeOut : juce::jmin (fade * 3, piece.duration / 4);
+            piece.normalise();
+            out.push_back (piece);
+        }
+        if (cursor < clip.duration) removedBefore.push_back ({ clip.start + cursor, clip.duration - cursor });
+    }
+    if (s.closeGaps)
+        for (auto& c : out)
+        {
+            double shift = 0;
+            for (auto& [at, amount] : removedBefore) if (at < c.start + 1e-9) shift += amount;
+            c.start = juce::jmax (0.0, c.start - shift);
+        }
+    edit ([&] (Project& p) { p.tracks[(size_t) ti].clips = out; }, true);
+    if (targets.count (selection.clip) == 0) selection = {};
+}
+
+// MARK: Split Stems
+
+void Session::splitStems (const ClipRef& ref, Stems::Mode mode)
+{
+    auto* c = clip (ref);
+    auto ti = proj.indexOf (ref.track);
+    if (isRecording() || c == nullptr || ti < 0 || folder == juce::File()) return;
+    if (busy()) { tell ("Still working on the last job. Try again in a moment."); return; }
+    if (! Stems::available()) { tell ("Split Stems isn't installed in this copy of Timbra."); return; }
+    auto clipCopy = *c;
+    auto trackName = proj.tracks[(size_t) ti].name;
+    auto base = safe (trackName) + " " + juce::File::createFileWithoutCheckingPath (c->file).getFileNameWithoutExtension();
+    auto audio = audioFolder();
+    auto src = audio.getChildFile (c->file);
+    progressLabel = "Splitting stems";
+    progress.store (0);
+    juce::Thread::launch ([this, ref, mode, clipCopy, trackName, base, audio, src]
+    {
+        std::vector<Stems::Output> results;
+        auto error = Stems::split (src, clipCopy.offset, clipCopy.duration, mode, [&] (const juce::String& name)
+        {
+            auto file = audio.getChildFile (base + " " + name.toLowerCase() + ".wav");
+            for (int n = 2; file.existsAsFile(); ++n) file = audio.getChildFile (base + " " + name.toLowerCase() + " " + juce::String (n) + ".wav");
+            return file;
+        }, [this] (double p) { progress.store (juce::jlimit (0.0, 1.0, p)); }, results);
+        juce::MessageManager::callAsync ([this, ref, error, results, clipCopy, trackName]
+        {
+            progress.store (-1);
+            if (error.isNotEmpty()) { tell (error); return; }
+            juce::StringArray names;
+            edit ([&] (Project& p)
+            {
+                auto t = p.indexOf (ref.track);
+                if (t < 0) return;
+                std::vector<Track> fresh;
+                for (auto& r : results)
+                {
+                    Track track;
+                    track.name = trackName + " " + r.name;
+                    track.volume = p.tracks[(size_t) t].volume;
+                    track.pan = p.tracks[(size_t) t].pan;
+                    Clip cl;
+                    cl.file = r.file.getFileName(); cl.fileLength = clipCopy.duration;
+                    cl.start = clipCopy.start; cl.duration = clipCopy.duration;
+                    cl.fadeIn = clipCopy.fadeIn; cl.fadeOut = clipCopy.fadeOut;
+                    track.clips.push_back (cl);
+                    fresh.push_back (track);
+                    names.add (r.name);
+                    loadAudio (cl.file);
+                }
+                p.tracks[(size_t) t].mute = true;
+                p.tracks.insert (p.tracks.begin() + t + 1, fresh.begin(), fresh.end());
+            }, true);
+            save();
+            tell ("Split into " + names.joinIntoString (", ") + " on new tracks. The original track is muted; Ctrl+Z undoes it.");
+        });
+    });
+}
+} // namespace timbra

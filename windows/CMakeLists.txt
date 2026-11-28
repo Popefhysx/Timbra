@@ -35,6 +35,9 @@ target_sources(Timbra PRIVATE
     Source/Strip.cpp
     Source/Engine.cpp
     Source/Session.cpp
+    Source/Cleanup.cpp
+    Source/Stems.cpp
+    Source/Dialogs.cpp
     Source/MainComponent.cpp
     Source/SelfTest.cpp)
 
@@ -46,7 +49,8 @@ target_compile_definitions(Timbra PRIVATE
     JUCE_DISPLAY_SPLASH_SCREEN=0
     JUCE_WASAPI=1
     JUCE_DIRECTSOUND=1
-    JUCE_USE_MP3AUDIOFORMAT=1)
+    JUCE_USE_MP3AUDIOFORMAT=1
+    JUCE_MODAL_LOOPS_PERMITTED=1)
 
 target_link_libraries(Timbra
     PRIVATE
@@ -57,3 +61,24 @@ target_link_libraries(Timbra
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# Split Stems: the recorder-stems tool (Tools/stems/recorder_stems.cpp on demucs.cpp + Eigen),
+# built next to Timbra when TIMBRA_DEMUCS_DIR points at a demucs.cpp checkout with Eigen in
+# vendor/eigen. The release workflow fetches both at pinned versions.
+set(TIMBRA_DEMUCS_DIR "" CACHE PATH "demucs.cpp checkout (empty = build without Split Stems)")
+if(TIMBRA_DEMUCS_DIR)
+    set(D ${TIMBRA_DEMUCS_DIR})
+    add_executable(recorder-stems
+        ${CMAKE_CURRENT_SOURCE_DIR}/../Tools/stems/recorder_stems.cpp
+        ${D}/src/crosstransformer.cpp ${D}/src/dsp.cpp ${D}/src/encdec.cpp ${D}/src/layers.cpp
+        ${D}/src/lstm.cpp ${D}/src/model_apply.cpp ${D}/src/model_inference.cpp ${D}/src/model_load.cpp)
+    target_include_directories(recorder-stems PRIVATE ${D}/src ${D}/cli-apps ${D}/vendor/eigen)
+    target_compile_definitions(recorder-stems PRIVATE NDEBUG _USE_MATH_DEFINES)
+    if(MSVC)
+        target_compile_options(recorder-stems PRIVATE /O2 /fp:fast /arch:AVX2 /bigobj /W0)
+    else()
+        target_compile_options(recorder-stems PRIVATE -O3 -ffast-math -w)
+    endif()
+    set_target_properties(recorder-stems PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:Timbra>)
+    add_dependencies(Timbra recorder-stems)
+endif()
