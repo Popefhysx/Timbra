@@ -71,6 +71,12 @@ port. [docs/UI-SPEC.md](docs/UI-SPEC.md) is the brief the designer worked from.
 
 ## Windows
 
-This app uses Apple-only frameworks. [docs/WINDOWS-PORTING.md](docs/WINDOWS-PORTING.md) is the guide
-for a developer rebuilding it for Windows: every subsystem, the exact signal chain and settings, the
-file formats, and what to use on Windows for each piece.
+The Windows version lives in [windows/](windows/README.md) (C++ with JUCE 8). Windows users download
+`Timbra-Setup-<version>.exe` from the **Releases** page; GitHub builds it from each `v*` tag. It opens
+the same projects as the Mac app. [docs/WINDOWS-PORTING.md](docs/WINDOWS-PORTING.md) is the
+reference for the parts still being ported.
+
+## Licence
+
+GNU AGPLv3 (see [LICENSE](LICENSE)). Third-party components are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -2,10 +2,15 @@
 
 This is for a developer rebuilding Timbra as a native Windows app. The macOS code in `Sources/`
 is the reference implementation; this guide says what each part does, the exact numbers it uses,
-and what to use on Windows instead. Build and test locally on a Windows PC; no CI is assumed.
+and what to use on Windows instead. Build locally on a Windows PC, or let `.github/workflows/windows-release.yml` build it.
 
 None of the Swift code compiles on Windows: SwiftUI, AVAudioEngine, CoreAudio and Accelerate are
 Apple-only. Port the **behaviour and the file formats**, not the code.
+
+**Status:** the port is under way in [`windows/`](../windows/README.md) (JUCE 8, AGPLv3), with a GitHub
+Actions workflow that builds the installer. That README lists what's done and what's left. One
+deliberate difference: the Windows hum filter uses true notches (same frequencies and bandwidth)
+instead of −40 dB bells, which dipped the voice near the harmonics.
 
 ---
 
