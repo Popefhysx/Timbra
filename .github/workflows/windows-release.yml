@@ -36,7 +36,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: deps
-          key: ai-tools-dfn-0.5.6-demucs-4edae49-eigen-dd8c71e-htdemucs4s
+          key: ai-tools-v2-dfn-0.5.6-demucs-4edae49-eigen-dd8c71e-htdemucs4s
 
       - name: Fetch AI tools
         shell: pwsh
@@ -46,22 +46,26 @@ jobs:
           if (-not (Test-Path $dfn)) {
             Invoke-WebRequest "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-pc-windows-msvc.exe" -OutFile $dfn
           }
-          "deep-filter.exe SHA-256: $((Get-FileHash $dfn -Algorithm SHA256).Hash)"
+          $dfnHash = (Get-FileHash $dfn -Algorithm SHA256).Hash
+          if ($dfnHash -ne "75E11FA16445F560CB6B021521DDB89E89270D13B83089705D98776F58FD7915") { Remove-Item $dfn; throw "deep-filter.exe checksum mismatch: $dfnHash" }
           if (-not (Test-Path deps/demucs.cpp/src/model.hpp)) {
             git clone -q https://github.com/sevagh/demucs.cpp.git deps/demucs.cpp
             git -C deps/demucs.cpp checkout -q 4edae497a114de1ccb17ac9b4a2b8fc0144714d7
           }
           if (-not (Test-Path deps/demucs.cpp/vendor/eigen/Eigen/Core)) {
-            Invoke-WebRequest "https://gitlab.com/libeigen/eigen/-/archive/dd8c71e62852b2fe429edb6682ac91fd1c578a26/eigen.tar.gz" -OutFile deps/eigen.tar.gz
-            New-Item -ItemType Directory -Force deps/demucs.cpp/vendor/eigen | Out-Null
-            tar -xzf deps/eigen.tar.gz -C deps/demucs.cpp/vendor/eigen --strip-components=1
+            # GitLab's archive URLs sit behind a browser check; a plain git fetch of the commit works.
+            $eigen = "deps/demucs.cpp/vendor/eigen"
+            Remove-Item -Recurse -Force $eigen -ErrorAction SilentlyContinue
+            git init -q $eigen
+            git -C $eigen fetch -q --depth 1 https://gitlab.com/libeigen/eigen.git dd8c71e62852b2fe429edb6682ac91fd1c578a26
+            git -C $eigen checkout -q FETCH_HEAD
           }
           $model = "deps/htdemucs-4s.bin"
           if (-not (Test-Path $model)) {
             Invoke-WebRequest "https://huggingface.co/datasets/Retrobear/demucs.cpp/resolve/main/ggml-model-htdemucs-4s-f16.bin" -OutFile $model
           }
           $hash = (Get-FileHash $model -Algorithm SHA256).Hash
-          if ($hash -ne "72B17C42D308982DDB5069BC3BF48B81A5AAC4CB6516E4366C0FA7CEF6DF0064") { throw "Demucs model checksum mismatch: $hash" }
+          if ($hash -ne "72B17C42D308982DDB5069BC3BF48B81A5AAC4CB6516E4366C0FA7CEF6DF0064") { Remove-Item $model; throw "Demucs model checksum mismatch: $hash" }
 
       - name: Configure (downloads JUCE 8)
         run: cmake -S windows -B windows/build -A x64 -DTIMBRA_DEMUCS_DIR="${{ github.workspace }}/deps/demucs.cpp"
