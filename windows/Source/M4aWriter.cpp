@@ -6,6 +6,7 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <wrl/client.h>
 
 namespace timbra
 {
@@ -38,16 +39,16 @@ public:
         if (! mfStarted) return false;
         file.deleteFile();
         file.getParentDirectory().createDirectory();
-        juce::ComSmartPtr<IMFAttributes> attributes;
-        if (FAILED (MFCreateAttributes (attributes.resetAndGetPointerAddress(), 1))
+        Microsoft::WRL::ComPtr<IMFAttributes> attributes;
+        if (FAILED (MFCreateAttributes (attributes.ReleaseAndGetAddressOf(), 1))
             || FAILED (attributes->SetGUID (MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4))
-            || FAILED (MFCreateSinkWriterFromURL (file.getFullPathName().toWideCharPointer(), nullptr, attributes, sink.resetAndGetPointerAddress())))
+            || FAILED (MFCreateSinkWriterFromURL (file.getFullPathName().toWideCharPointer(), nullptr, attributes.Get(), sink.ReleaseAndGetAddressOf())))
             return false;
         auto encoded = mediaType (true), raw = mediaType (false);
         DWORD stream = 0;
         return encoded != nullptr && raw != nullptr
-            && SUCCEEDED (sink->AddStream (encoded, &stream))
-            && SUCCEEDED (sink->SetInputMediaType (stream, raw, nullptr))
+            && SUCCEEDED (sink->AddStream (encoded.Get(), &stream))
+            && SUCCEEDED (sink->SetInputMediaType (stream, raw.Get(), nullptr))
             && SUCCEEDED (sink->BeginWriting());
     }
 
@@ -56,9 +57,9 @@ public:
         if (sink == nullptr) return false;
         if (numSamples <= 0) return true;
         auto bytes = (DWORD) numSamples * numChannels * sizeof (juce::int16);
-        juce::ComSmartPtr<IMFMediaBuffer> buffer;
+        Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
         BYTE* data = nullptr;
-        if (FAILED (MFCreateMemoryBuffer (bytes, buffer.resetAndGetPointerAddress())) || FAILED (buffer->Lock (&data, nullptr, nullptr)))
+        if (FAILED (MFCreateMemoryBuffer (bytes, buffer.ReleaseAndGetAddressOf())) || FAILED (buffer->Lock (&data, nullptr, nullptr)))
             return false;
         auto* out = reinterpret_cast<juce::int16*> (data);
         for (int i = 0; i < numSamples; ++i)
@@ -67,24 +68,24 @@ public:
         buffer->Unlock();
         buffer->SetCurrentLength (bytes);
 
-        juce::ComSmartPtr<IMFSample> sample;
-        if (FAILED (MFCreateSample (sample.resetAndGetPointerAddress())) || FAILED (sample->AddBuffer (buffer))) return false;
+        Microsoft::WRL::ComPtr<IMFSample> sample;
+        if (FAILED (MFCreateSample (sample.ReleaseAndGetAddressOf())) || FAILED (sample->AddBuffer (buffer.Get()))) return false;
         sample->SetSampleTime ((LONGLONG) (written * hundredNanosecondsPerSecond / (juce::int64) sampleRate));
         sample->SetSampleDuration ((LONGLONG) (numSamples * hundredNanosecondsPerSecond / (juce::int64) sampleRate));
-        if (FAILED (sink->WriteSample (0, sample))) return false;
+        if (FAILED (sink->WriteSample (0, sample.Get()))) return false;
         written += numSamples;
         return true;
     }
 
 private:
-    juce::ComSmartPtr<IMFSinkWriter> sink;
+    Microsoft::WRL::ComPtr<IMFSinkWriter> sink;
     juce::int64 written = 0;
     bool comStarted = false, mfStarted = false;
 
-    juce::ComSmartPtr<IMFMediaType> mediaType (bool aac) const
+    Microsoft::WRL::ComPtr<IMFMediaType> mediaType (bool aac) const
     {
-        juce::ComSmartPtr<IMFMediaType> t;
-        if (FAILED (MFCreateMediaType (t.resetAndGetPointerAddress()))) return {};
+        Microsoft::WRL::ComPtr<IMFMediaType> t;
+        if (FAILED (MFCreateMediaType (t.ReleaseAndGetAddressOf()))) return {};
         const auto frameBytes = (UINT32) (numChannels * sizeof (juce::int16));
         t->SetGUID (MF_MT_MAJOR_TYPE, MFMediaType_Audio);
         t->SetGUID (MF_MT_SUBTYPE, aac ? MFAudioFormat_AAC : MFAudioFormat_PCM);
