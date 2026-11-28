@@ -75,3 +75,13 @@ JUCE includes the Steinberg VST3 SDK (version 3.8, MIT licence, Copyright Steinb
 Technologies GmbH), which the Windows version uses to host VST3 plugins on the master output.
 VST is a trademark of Steinberg Media Technologies GmbH.
 
+
+## ASIO SDK (Windows version)
+
+The Windows version can talk to ASIO audio drivers through Steinberg's ASIO SDK 2.3.4
+(https://www.steinberg.net/developers/). The release workflow downloads the SDK from Steinberg and
+checks it against a pinned SHA-256; it is not redistributed in this repository. The SDK is
+dual-licensed, and Timbra uses it under the GNU General Public License v3 option, which is
+compatible with Timbra's AGPLv3.
+
+ASIO is a trademark of Steinberg Media Technologies GmbH.

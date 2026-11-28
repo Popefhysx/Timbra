@@ -39,6 +39,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool isDown) override;
     bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
@@ -69,6 +70,8 @@ private:
     void show (Pill& b) { b.dark = &session.dark; addAndMakeVisible (b); }
     std::unique_ptr<Pill> flagPill (const juce::String& text, bool Project::* flag);
     void editTarget (const std::function<void (Track&)>& change);
+    bool runShortcut (const juce::KeyPress&);
+    int heldKey = 0;                    // the shortcut key being held, so auto-repeat can be told from a new press
 
     juce::TooltipWindow tooltips { this, 500 };
     std::unique_ptr<juce::LookAndFeel_V4> lnf;

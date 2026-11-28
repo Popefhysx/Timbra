@@ -481,6 +481,126 @@ int runSelfTest (const juce::File& logFile)
         croot.deleteRecursively();
     }
 
+    // Keyboard shortcuts: defaults, conflicts and persistence (§ Shortcuts.swift).
+    {
+        auto settingsFile = root.getChildFile ("shortcuts.settings");
+        auto openSettings = [&] { return std::make_unique<juce::PropertiesFile> (settingsFile, juce::PropertiesFile::Options()); };
+        auto props = openSettings();
+        Shortcuts keys (*props);
+        using A = ShortcutAction;
+        auto press = [] (int code, bool shift = false) { return juce::KeyPress (code, shift ? juce::ModifierKeys (juce::ModifierKeys::shiftModifier) : juce::ModifierKeys(), 0); };
+        check (keys.actionFor (press (juce::KeyPress::spaceKey)) == A::playPause && keys.actionFor (press ('r')) == A::record
+               && keys.actionFor (press (juce::KeyPress::returnKey)) == A::returnToStart && keys.actionFor (press (juce::KeyPress::returnKey, true)) == A::goToEnd
+               && keys.actionFor (press (juce::KeyPress::leftKey)) == A::back && keys.actionFor (press (juce::KeyPress::rightKey)) == A::forward
+               && keys.actionFor (press ('L')) == A::loop && keys.actionFor (press ('K')) == A::metronome && keys.actionFor (press ('G')) == A::snap
+               && keys.actionFor (press ('S')) == A::split && keys.actionFor (press (juce::KeyPress::backspaceKey)) == A::deleteClip
+               && keys.actionFor (press ('I')) == A::listen && keys.actionFor (press ('I', true)) == A::inputOnOff
+               && ! keys.actionFor (press ('Q')) && Shortcuts::all().size() == 13,
+               "the 13 shortcuts start on the Mac's keys");
+        check (Shortcuts::repeats (A::back) && Shortcuts::repeats (A::forward) && ! Shortcuts::repeats (A::record), "only the arrows repeat while held");
+        auto displaced = keys.set (KeyCombo::from (press ('R')), A::loop);
+        check (displaced == A::record && ! keys.key (A::record) && keys.actionFor (press ('R')) == A::loop && ! keys.actionFor (press ('L')),
+               "a key taken from another action leaves that action unbound");
+        keys.set (std::nullopt, A::snap);
+        keys.set (KeyCombo { 'Z', KeyCombo::alt }, A::split);
+        props = nullptr;
+        auto reloadedProps = openSettings();
+        Shortcuts reloaded (*reloadedProps);
+        check (reloaded.key (A::loop) == KeyCombo::from (press ('R')) && ! reloaded.key (A::record) && ! reloaded.key (A::snap)
+               && reloaded.key (A::split) == KeyCombo { 'Z', KeyCombo::alt } && reloaded.key (A::playPause) == Shortcuts::defaultKey (A::playPause),
+               "shortcut changes survive a restart");
+        reloaded.resetAll();
+        check (reloaded.key (A::record) == Shortcuts::defaultKey (A::record) && reloaded.key (A::snap) == Shortcuts::defaultKey (A::snap),
+               "Restore Defaults brings every key back");
+    }
+
+    // Disk limits (§6)
+    {
+        using namespace DiskLimits;
+        auto room = [] (double minutes, int channels) { return reserve + (juce::int64) (minutes * 60 * bytesPerSecond (channels)); };
+        check (! canStart (room (1.9, 2), 2) && canStart (room (2.0, 2), 2) && ! canStart (reserve, 1), "recording needs 2 minutes + 300 MB free");
+        check (shouldWarn (room (29, 1), 1) && ! shouldWarn (room (31, 1), 1), "a warning shows under 30 minutes");
+        check (mustStop (stopBelow - 1) && ! mustStop (stopBelow), "a take stops cleanly below 150 MB");
+    }
+
+    // Crash recovery (§6): WAV header repair, and putting an interrupted take back.
+    {
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        auto framesOf = [&] (const juce::File& f)
+        {
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+            return r != nullptr ? (juce::int64) r->lengthInSamples : (juce::int64) 0;
+        };
+        /// What a writer that died leaves: sizes never filled in, and the last frame cut short.
+        auto crash = [] (const juce::File& f, juce::int64 keepFrames)
+        {
+            juce::MemoryBlock bytes;
+            f.loadFileAsData (bytes);
+            auto* p = static_cast<juce::uint8*> (bytes.getData());
+            size_t data = 0;
+            while (std::memcmp (p + data, "data", 4) != 0) ++data;
+            std::memset (p + 4, 0, 4);
+            std::memset (p + data + 4, 0, 4);
+            bytes.setSize (data + 8 + (size_t) keepFrames * 3 + 2);
+            f.replaceWithData (bytes.getData(), bytes.getSize());
+        };
+        auto folderOfCrash = root.getChildFile ("Crashed");
+        folderOfCrash.getChildFile ("Audio").createDirectory();
+        auto lost = folderOfCrash.getChildFile ("Audio").getChildFile ("lost take.wav");
+        auto frames = (juce::int64) kRate;
+        check (writeWav (lost, audio["tone.wav"]->buffer, kRate), "write a take to break");
+        crash (lost, frames);
+        check (framesOf (lost) == 0, "a take whose writer died is unreadable");
+        check (Recovery::repairWav (lost) && framesOf (lost) == frames, "repairing the header makes it readable at the right length");
+
+        auto zeroed = root.getChildFile ("zeroed.wav");
+        writeWav (zeroed, audio["tone.wav"]->buffer, kRate);
+        auto whole = framesOf (zeroed);
+        crash (zeroed, whole);
+        check (Recovery::repairWav (zeroed) && framesOf (zeroed) == whole, "a WAV with zeroed sizes is repaired to its full length");
+        check (! Recovery::repairWav (root.getChildFile ("project-nothing.wav")), "a missing file isn't repaired");
+
+        // A marker as the Mac app writes it.
+        Session recovered (false);
+        recovered.saveAs (folderOfCrash);
+        auto trackId = recovered.project().tracks[0].id;
+        folderOfCrash.getChildFile ("recording-in-progress.json")
+            .replaceWithText ("{\"takes\":[{\"trackID\":\"" + trackId + "\",\"file\":\"lost take.wav\",\"start\":5}]}");
+        check (recovered.recoverTakes (folderOfCrash) == 1, "recovery finds the interrupted take");
+        auto& clips = recovered.project().tracks[0].clips;
+        check (clips.size() == 1 && clips[0].file == "lost take.wav" && std::abs (clips[0].start - 5) < 1e-6 && std::abs (clips[0].duration - 1) < 0.001,
+               "the recovered take is on its track at its start time");
+        check (! folderOfCrash.getChildFile ("recording-in-progress.json").exists(), "the recovery marker is removed");
+        check (Project::fromJSON (folderOfCrash.getChildFile ("project.json").loadFileAsString(), error).tracks[0].clips.size() == 1 && error.isEmpty(),
+               "the recovered project is saved");
+        check (recovered.recoverTakes (folderOfCrash) == 0, "recovery doesn't repeat");
+    }
+
+   #if JUCE_WINDOWS
+    // M4A export through Media Foundation: stereo, same length and level as the WAV.
+    {
+        auto m4a = root.getChildFile ("Mix.m4a");
+        check (s.exportMix (m4a) && m4a.getSize() > 1000, "export M4A");
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> a (fm.createReaderFor (m4a)), w (fm.createReaderFor (exportFile));
+        bool ok = a != nullptr && w != nullptr && a->numChannels == 2
+                  && std::abs ((double) a->lengthInSamples / a->sampleRate - (double) w->lengthInSamples / w->sampleRate) < 0.05;
+        double levelDb = 0;
+        if (ok)
+        {
+            auto rmsOf = [] (juce::AudioFormatReader& r)
+            {
+                juce::AudioBuffer<float> b (2, (int) r.lengthInSamples);
+                r.read (&b, 0, b.getNumSamples(), 0, true, true);
+                return 0.5 * (b.getRMSLevel (0, 0, b.getNumSamples()) + b.getRMSLevel (1, 0, b.getNumSamples()));
+            };
+            levelDb = db (rmsOf (*a) / rmsOf (*w));
+            ok = std::abs (levelDb) < 1.0;
+        }
+        check (ok, "the M4A decodes as stereo, within 50 ms and 1 dB of the WAV (" + juce::String (levelDb, 2) + " dB)");
+    }
+   #endif
+
     root.deleteRecursively();
     log << (failures == 0 ? juce::String ("RESULT: PASS") : "RESULT: " + juce::String (failures) + " check(s) failed") << "\n";
     logFile.replaceWithText (log);

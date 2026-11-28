@@ -18,7 +18,7 @@ click **More info**, then **Run anyway**.
 - Playback with the full track chain: Boost, noise gate, hum filter, low cut, 9-band EQ,
   compressor, tempo-synced delay, reverb, volume, pan, mute and solo; master volume; loop.
 - Editing: move, trim, fades, split, delete, snap, undo/redo, drag tracks into order, import audio.
-- Projects: new, open, save, save as (same `project.json` as the Mac); export WAV.
+- Projects: new, open, save, save as (same `project.json` as the Mac); export WAV or M4A (AAC, 192 kbit/s).
 - Audio device choice (WASAPI and DirectSound; any device Windows offers).
 - Clean-up, from the clip menu, the Edit ribbon or the inspector: Clean Up Voice (Voice Clean +
   Enhance), Remove Hiss & Hum (Denoise), Make Louder, Custom Clean Up, Undo All Clean-Up. Always
@@ -30,10 +30,16 @@ click **More info**, then **Run anyway**.
   left out). Saved in `project.json`; the Mac's Audio Unit entries are kept untouched.
 - Also Send To (Mix ribbon, Master): a copy of the output goes to a second device such as a virtual
   cable for vMix or OBS. Remembered and reopened at launch.
+- Keyboard shortcuts you can change (File > Keyboard Shortcuts), the same 13 actions and keys as the Mac.
+- Safe recording: it refuses to start without room for 2 minutes + 300 MB, warns under 30 minutes
+  left, and stops a take cleanly (keeping it) below 150 MB. If Timbra is closed or crashes mid-take,
+  the take is repaired and put back on its track at the next start.
+- ASIO drivers, when the build was given the Steinberg ASIO SDK (`-DTIMBRA_ASIO_SDK_DIR=...`; the
+  release workflow does this).
 
 ## Still to port
 
-M4A export, ASIO, keyboard-shortcut editor, crash recovery of an interrupted take.
+Nothing from the Mac version is left to port. Not yet code-signed.
 
 ## Build
 
@@ -51,7 +57,8 @@ checkout with `-DTIMBRA_JUCE_DIR=/path/to/JUCE` if you have one.
 ## Tests
 
 `Timbra.exe --selftest selftest.txt` runs the checks that don't need audio hardware (mixer levels,
-every effect, fades, edits, undo, save/reopen, export, Mac project compatibility) and exits 0 when
+every effect, fades, edits, undo, save/reopen, export, Mac project compatibility, shortcuts, disk
+limits, take recovery) and exits 0 when
 all pass. `Timbra.exe --screenshot shot.png [dark]` draws the main window to an image.
 
 ## Releases
