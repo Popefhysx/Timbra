@@ -5,12 +5,6 @@ namespace timbra
 {
 namespace
 {
-juce::Font font (float size, bool bold = false)
-{
-    juce::Font f { juce::FontOptions (size) };
-    return bold ? f.boldened() : f;
-}
-
 /// A simple vertical form: headings, notes, choice rows, sliders and buttons.
 class Form : public juce::Component
 {
@@ -41,11 +35,9 @@ public:
         auto w = (getWidth() - 36) / options.size();
         for (int i = 0; i < options.size(); ++i)
         {
-            auto* b = new Pill (options[i], [this, set, i] { set (i); refresh(); }, [get, i] { return get() == i; });
+            auto* b = addPill (new Pill (options[i], [this, set, i] { set (i); refresh(); }, [get, i] { return get() == i; }),
+                               { 18 + i * w, y, w - 4, 30 });
             b->filledWhenOn = true;
-            b->setBounds (18 + i * w, y, w - 4, 30);
-            addAndMakeVisible (b);
-            parts.add (b);
             out.push_back (b);
         }
         y += 38;
@@ -77,12 +69,18 @@ public:
 
     Pill* toggle (const juce::String& text, std::function<bool()> get, std::function<void()> flip)
     {
-        auto* b = new Pill (text, [this, flip] { flip(); refresh(); }, get);
+        auto* b = addPill (new Pill (text, [this, flip] { flip(); refresh(); }, get), { 18, y, getWidth() - 36, 30 });
         b->filledWhenOn = true;
-        b->setBounds (18, y, getWidth() - 36, 30);
+        y += 36;
+        return b;
+    }
+
+    Pill* addPill (Pill* b, juce::Rectangle<int> bounds)
+    {
+        b->dark = &main.session.dark;
+        b->setBounds (bounds);
         addAndMakeVisible (b);
         parts.add (b);
-        y += 36;
         return b;
     }
 
@@ -153,20 +151,16 @@ public:
         status = label ("Works from your original recording, which is always kept.", 11, false, 30);
         y += 6;
         auto w = (getWidth() - 36) / 3;
-        auto* remove = new Pill ("Remove All", [this] { main.session.removeProcessing (ref); close(); });
-        remove->setBounds (18, y, w - 4, 32);
+        auto* remove = addPill (new Pill ("Remove All", [this] { main.session.removeProcessing (ref); close(); }), { 18, y, w - 4, 32 });
         remove->setEnabled (main.session.clip (ref) != nullptr && main.session.clip (ref)->originalFile.isNotEmpty());
-        auto* cancel = new Pill ("Cancel", [this] { close(); });
-        cancel->setBounds (18 + w, y, w - 4, 32);
-        apply = new Pill ("Apply", [this]
+        addPill (new Pill ("Cancel", [this] { close(); }), { 18 + w, y, w - 4, 32 });
+        apply = addPill (new Pill ("Apply", [this]
         {
             juce::Component::SafePointer<CustomCleanUp> self (this);
             main.session.progressLabel = "Cleaning up";
             main.session.process (ref, s, fromLoop, [self] (bool ok) { if (ok && self != nullptr) self->close(); });
-        });
+        }), { 18 + 2 * w, y, w - 4, 32 });
         apply->fill = main.pal().accent;
-        apply->setBounds (18 + 2 * w, y, w - 4, 32);
-        for (auto* b : { remove, cancel, apply }) { addAndMakeVisible (b); parts.add (b); }
         y += 48;
         setSize (getWidth(), y);
         if (auto* w2 = findParentComponentOfClass<juce::DialogWindow>()) w2->setContentComponentSize (getWidth(), y);
@@ -210,12 +204,9 @@ public:
         summary->setColour (juce::Label::textColourId, main.pal().accent);
         y += 6;
         auto w = (getWidth() - 36) / 2;
-        auto* cancel = new Pill ("Cancel", [this] { close(); });
-        cancel->setBounds (18, y, w - 4, 32);
-        go = new Pill ("Remove Silence", [this] { main.session.removeSilence (ref, s); close(); });
+        addPill (new Pill ("Cancel", [this] { close(); }), { 18, y, w - 4, 32 });
+        go = addPill (new Pill ("Remove Silence", [this] { main.session.removeSilence (ref, s); close(); }), { 18 + w, y, w - 4, 32 });
         go->fill = main.pal().accent;
-        go->setBounds (18 + w, y, w - 4, 32);
-        for (auto* b : { cancel, go }) { addAndMakeVisible (b); parts.add (b); }
         y += 48;
         setSize (getWidth(), y);
         changed();
@@ -239,7 +230,9 @@ private:
     Pill* go = nullptr;
 };
 
-void launch (MainComponent& main, juce::Component* content, const juce::String& title)
+} // namespace
+
+void launchDialog (MainComponent& main, juce::Component* content, const juce::String& title)
 {
     juce::DialogWindow::LaunchOptions o;
     o.content.setOwned (content);
@@ -251,10 +244,9 @@ void launch (MainComponent& main, juce::Component* content, const juce::String& 
     o.componentToCentreAround = &main;
     o.launchAsync();
 }
-} // namespace
 
-void showCustomCleanUp (MainComponent& main, const ClipRef& ref) { launch (main, new CustomCleanUp (main, ref), "Custom Clean Up"); }
-void showSilenceOptions (MainComponent& main, const ClipRef& ref) { launch (main, new SilenceOptions (main, ref), "Remove Silence"); }
+void showCustomCleanUp (MainComponent& main, const ClipRef& ref) { launchDialog (main, new CustomCleanUp (main, ref), "Custom Clean Up"); }
+void showSilenceOptions (MainComponent& main, const ClipRef& ref) { launchDialog (main, new SilenceOptions (main, ref), "Remove Silence"); }
 
 void addClipActions (juce::PopupMenu& m, MainComponent& main, const ClipRef& ref)
 {

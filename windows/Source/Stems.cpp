@@ -38,13 +38,7 @@ juce::String title (Mode m)
 
 juce::File tool()
 {
-    auto dir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
-   #if JUCE_WINDOWS
-    auto f = dir.getChildFile ("recorder-stems.exe");
-   #else
-    auto f = dir.getChildFile ("recorder-stems");
-   #endif
-    return f.existsAsFile() ? f : juce::File();
+    return bundledTool ("recorder-stems");
 }
 
 juce::File model()
@@ -82,7 +76,7 @@ juce::String split (const juce::File& source, double offset, double seconds, Mod
     // 2. Demucs, reading each worker's progress lines: "[THREAD 3] ( 42.000%) ...".
     juce::ChildProcess p;
     if (! p.start (juce::StringArray { tool().getFullPathName(), model().getFullPathName(), inFile.getFullPathName(),
-                                       work.getChildFile ("out").getFullPathName(), juce::String (workers()) }, juce::ChildProcess::wantStdOut))
+                                       work.getChildFile ("out").getFullPathName(), juce::String (workers()) }, juce::ChildProcess::wantStdOut | juce::ChildProcess::wantStdErr))
     {
         work.deleteRecursively();
         return "Couldn't start the stem separator.";
@@ -91,17 +85,16 @@ juce::String split (const juce::File& source, double offset, double seconds, Mod
     int threads = 1;
     juce::String pending, last;
     char buf[4096];
-    while (p.isRunning() || true)
+    for (int n; (n = p.readProcessOutput (buf, sizeof (buf))) > 0 || p.isRunning();)
     {
-        auto n = p.readProcessOutput (buf, sizeof (buf));
-        if (n <= 0) { if (! p.isRunning()) break; juce::Thread::sleep (50); continue; }
+        if (n <= 0) { juce::Thread::sleep (50); continue; }
         pending += juce::String::fromUTF8 (buf, n);
         auto lines = juce::StringArray::fromLines (pending);
         pending = lines[lines.size() - 1];
         lines.remove (lines.size() - 1);
         for (auto& line : lines)
         {
-            last = line;
+            if (line.isNotEmpty()) last = line;
             if (line.startsWith ("STARTING")) threads = juce::jmax (1, line.fromFirstOccurrenceOf (", ", false, false).getIntValue());
             if (line.startsWith ("[THREAD ") && line.contains ("%"))
             {
@@ -114,6 +107,7 @@ juce::String split (const juce::File& source, double offset, double seconds, Mod
             }
         }
     }
+    if (pending.isNotEmpty()) last = pending;
     if (p.getExitCode() != 0) { work.deleteRecursively(); return "The stem separator stopped. " + last; }
 
     // 3. Sum each output's sources, back to 48 kHz, exact length, 24-bit stereo WAV.
@@ -140,11 +134,8 @@ juce::String split (const juce::File& source, double offset, double seconds, Mod
         sum.clear();
         for (auto* part : defs[i].parts) for (int c = 0; c < 2; ++c) sum.addFrom (c, 0, stems[part], c, 0, sum.getNumSamples());
         auto back = resample (sum, modelRate, kRate);
-        juce::AudioBuffer<float> exact (2, target);
-        exact.clear();
-        for (int c = 0; c < 2; ++c) exact.copyFrom (c, 0, back, c, 0, juce::jmin (target, back.getNumSamples()));
         auto file = dest (defs[i].name);
-        if (! writeWav (file, exact, kRate, 24)) { work.deleteRecursively(); return "Couldn't write " + file.getFileName(); }
+        if (! writeWav (file, exactLength (back, 2, target), kRate, 24)) { work.deleteRecursively(); return "Couldn't write " + file.getFileName(); }
         results.push_back ({ defs[i].name, file });
         progress (0.9 + 0.1 * (double) (i + 1) / (double) defs.size());
     }

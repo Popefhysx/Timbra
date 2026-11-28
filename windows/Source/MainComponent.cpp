@@ -5,12 +5,6 @@ namespace timbra
 {
 namespace
 {
-juce::Font font (float size, bool bold = false)
-{
-    juce::Font f { juce::FontOptions (size) };
-    return bold ? f.boldened() : f;
-}
-
 juce::String formatTime (double t)
 {
     auto a = std::abs (t);
@@ -46,13 +40,13 @@ Pill::Pill (const juce::String& text, std::function<void()> onClick, std::functi
     : juce::Button (text), isOn (std::move (on)), tint (t), round (r)
 {
     this->onClick = std::move (onClick);
+    setWantsKeyboardFocus (false);      // Space and Return stay with the transport shortcuts
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 
 void Pill::paintButton (juce::Graphics& g, bool over, bool down)
 {
-    auto* main = findParentComponentOfClass<MainComponent>();
-    auto& p = palette (main != nullptr && main->session.dark);
+    auto& p = palette (dark != nullptr && *dark);
     auto b = getLocalBounds().toFloat().reduced (0.5f);
     auto on = isOn && isOn();
     auto t = tint.isTransparent() ? p.accent : tint;
@@ -83,10 +77,10 @@ public:
         auto track = [this]() -> Track* { return main.session.track (trackId); };
         name.setEditable (false, true, false);
         name.setFont (font (15, true));
-        name.onTextChange = [this] { auto v = name.getText(); main.session.edit ([&] (Project& p) { auto i = p.indexOf (trackId); if (i >= 0) p.tracks[(size_t) i].name = v; }); };
+        name.onTextChange = [this] { auto v = name.getText(); main.session.editTrack (trackId, [&] (Track& t) { t.name = v; }); };
         addAndMakeVisible (name);
 
-        auto toggle = [this] (std::function<void (Track&)> f) { main.session.edit ([&] (Project& p) { auto i = p.indexOf (trackId); if (i >= 0) f (p.tracks[(size_t) i]); }); };
+        auto toggle = [this] (const std::function<void (Track&)>& f) { main.session.editTrack (trackId, f); };
         arm = std::make_unique<Pill> ("", [=, &s] { if (! s.isRecording()) toggle ([] (Track& t) { t.armed = ! t.armed; }); },
                                       [track] { auto* t = track(); return t != nullptr && t->armed; }, palette (false).record, true);
         arm->filledWhenOn = true;
@@ -104,28 +98,30 @@ public:
                                           [track] { auto* t = track(); return t != nullptr && t->monitor; });
         monitor->filledWhenOn = true;
         monitor->setTooltip ("Monitor: hear this track's input live, with its effects. Use headphones.");
-        for (auto* b : { arm.get(), mute.get(), solo.get(), fx.get(), monitor.get() }) addAndMakeVisible (b);
+        for (auto* b : { arm.get(), mute.get(), solo.get(), fx.get(), monitor.get() })
+        {
+            b->dark = &main.session.dark;
+            addAndMakeVisible (b);
+        }
 
         input.onChange = [this]
         {
             auto id = input.getSelectedId();
-            main.session.edit ([&] (Project& p)
+            main.session.editTrack (trackId, [id] (Track& t)
             {
-                auto i = p.indexOf (trackId); if (i < 0) return;
-                auto& t = p.tracks[(size_t) i];
                 if (id == 100) t.stereo = true; else if (id > 0) { t.stereo = false; t.inputChannel = id - 1; }
             });
         };
         input.setTooltip ("Which input of the interface this track records");
         addAndMakeVisible (input);
         boost.addItemList ({ "Boost off", "+6", "+12", "+18", "+24" }, 1);
-        boost.onChange = [this] { auto v = (float) ((boost.getSelectedId() - 1) * 6); main.session.edit ([&] (Project& p) { auto i = p.indexOf (trackId); if (i >= 0) p.tracks[(size_t) i].boost = v; }); };
+        boost.onChange = [this] { auto v = (float) ((boost.getSelectedId() - 1) * 6); main.session.editTrack (trackId, [v] (Track& t) { t.boost = v; }); };
         boost.setTooltip ("Raises a quiet input (e.g. a dynamic mic) before the effects");
         addAndMakeVisible (boost);
         volume.setSliderStyle (juce::Slider::LinearHorizontal);
         volume.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         volume.setRange (0, 1);
-        volume.onValueChange = [this] { auto g = Gain::gain (volume.getValue()); main.session.edit ([&] (Project& p) { auto i = p.indexOf (trackId); if (i >= 0) p.tracks[(size_t) i].volume = g; }); };
+        volume.onValueChange = [this] { auto g = Gain::gain (volume.getValue()); main.session.editTrack (trackId, [g] (Track& t) { t.volume = g; }); };
         volume.onDragEnd = [] {};
         addAndMakeVisible (volume);
         update();
@@ -417,10 +413,8 @@ public:
 
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
     {
-        if (std::abs (w.deltaX) > std::abs (w.deltaY)) main.scrollX = juce::jmax (0.0, main.scrollX - w.deltaX * 400);
-        else main.scrollY = juce::jmax (0.0, main.scrollY - w.deltaY * 300);
-        main.layoutCards();
-        main.resized();
+        if (std::abs (w.deltaX) > std::abs (w.deltaY)) main.setScroll (main.scrollX - w.deltaX * 400, main.scrollY);
+        else main.setScroll (main.scrollX, main.scrollY - w.deltaY * 300);
     }
 
     void showClipMenu (const ClipRef& ref)
@@ -447,8 +441,9 @@ public:
         for (auto name : { "Track", "Clip", "Mix" })
         {
             auto i = tabs.size();
-            auto* b = tabs.add (new Pill (name, [this, i] { tab = i; rebuild(); }, [this, i] { return tab == i; }));
+            auto* b = tabs.add (new Pill (name, [this, i] { tab = i; sync(); }, [this, i] { return tab == i; }));
             b->filledWhenOn = true;
+            b->dark = &main.session.dark;
             addAndMakeVisible (b);
         }
         view.setViewedComponent (&body, false);
@@ -457,14 +452,24 @@ public:
         addAndMakeVisible (view);
     }
 
-    void followWorkspace (Workspace w) { tab = w == Workspace::record ? 0 : w == Workspace::edit ? 1 : 2; rebuild(); }
+    void followWorkspace (Workspace w) { tab = w == Workspace::record ? 0 : w == Workspace::edit ? 1 : 2; sync(); }
+
+    /// Rebuilds only when the structure changed (and never under a slider being dragged); otherwise updates the values in place.
+    void sync()
+    {
+        if (structure() != builtStructure && ! sliderDown()) rebuild();
+        else for (auto& r : refreshers) r();
+        body.repaint();
+    }
 
     void rebuild()
     {
         items.clear();
         labels.clear();
+        refreshers.clear();
         meters = false;
         y = 4;
+        builtStructure = structure();
         auto& s = main.session;
         if (tab == 1)
         {
@@ -474,11 +479,10 @@ public:
                 text ("Start " + formatTime (c->start) + "   Length " + formatTime (c->duration));
                 auto ref = s.selection;
                 auto maxFade = juce::jmax (0.01, juce::jmin (10.0, c->duration / 2));
-                slider ("Fade in", 0, maxFade, c->fadeIn, [this, ref] (double v) { main.session.updateClip (ref, [v] (Clip& c) { c.fadeIn = v; }); },
-                        [] (double v) { return juce::String (v, 2) + " s"; });
-                slider ("Fade out", 0, maxFade, c->fadeOut, [this, ref] (double v) { main.session.updateClip (ref, [v] (Clip& c) { c.fadeOut = v; }); },
-                        [] (double v) { return juce::String (v, 2) + " s"; });
-                if (c->processing) text ("Clean-up: " + c->processing->summary());
+                auto fade = [this, ref] (double Clip::* member) { return [this, ref, member] { auto* c = main.session.clip (ref); return c != nullptr ? c->*member : 0.0; }; };
+                auto seconds = [] (double v) { return juce::String (v, 2) + " s"; };
+                slider ("Fade in", 0, maxFade, fade (&Clip::fadeIn), [this, ref] (double v) { main.session.updateClip (ref, [v] (Clip& c) { c.fadeIn = v; }); }, seconds);
+                slider ("Fade out", 0, maxFade, fade (&Clip::fadeOut), [this, ref] (double v) { main.session.updateClip (ref, [v] (Clip& c) { c.fadeOut = v; }); }, seconds);
                 heading ("Clean-up");
                 text (c->processing && ! c->processing->isEmpty() ? c->processing->summary() : juce::String ("Original recording"));
                 for (auto fix : { Session::QuickFix::cleanVoice, Session::QuickFix::removeHiss, Session::QuickFix::louder })
@@ -504,10 +508,11 @@ public:
         else if (tab == 2)
         {
             heading ("Master");
-            slider ("Volume", 0, 1, Gain::position (s.project().masterVolume),
+            slider ("Volume", 0, 1, [this] { return Gain::position (main.session.project().masterVolume); },
                     [this] (double v) { main.session.edit ([v] (Project& p) { p.masterVolume = Gain::gain (v); }); },
                     [] (double v) { return Gain::dbText (Gain::gain (v)); });
             meters = true;
+            meterY = y + 4;
             y += 40;
             text ("Master plugins (VST3) come in a later update.");
         }
@@ -560,7 +565,32 @@ private:
     void heading (const juce::String& t) { labels.push_back ({ t, { 14, y, width() - 28, 22 }, true }); y += 30; }
     void text (const juce::String& t) { labels.push_back ({ t, { 14, y, width() - 28, 34 }, false }); y += 36; }
 
-    void slider (const juce::String& label, double lo, double hi, double value, std::function<void (double)> set,
+    /// What decides the layout; a change here needs a rebuild, anything else only new values.
+    juce::String structure() const
+    {
+        auto& s = main.session;
+        juce::String k (tab);
+        k << "|" << width() << (int) s.dark;
+        if (tab == 1)
+        {
+            if (auto* c = s.clip (s.selection))
+                k << s.selection.track << s.selection.clip << c->file << formatTime (c->start) << formatTime (c->duration)
+                  << (c->processing ? c->processing->summary() : juce::String()) << (int) c->originalFile.isNotEmpty() << (int) Stems::available();
+        }
+        else if (auto* t = s.targetTrack())
+            k << t->id << t->name << (int) t->armed << t->gate.humHz << (int) t->gate.enabled << (int) t->eq.enabled
+              << (int) t->comp.enabled << (int) t->delay.enabled << (int) t->reverb.enabled;
+        return k;
+    }
+
+    bool sliderDown() const
+    {
+        for (auto* c : items)
+            if (auto* s = dynamic_cast<juce::Slider*> (c); s != nullptr && s->isMouseButtonDown()) return true;
+        return false;
+    }
+
+    void slider (const juce::String& label, double lo, double hi, std::function<double()> get, std::function<void (double)> set,
                  std::function<juce::String (double)> show)
     {
         labels.push_back ({ label, { 14, y + 4, 70, 18 }, false });
@@ -568,8 +598,8 @@ private:
         s->setSliderStyle (juce::Slider::LinearHorizontal);
         s->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         s->setRange (lo, hi);
-        s->setValue (value, juce::dontSendNotification);
-        auto* v = new juce::Label ({}, show (value));
+        s->setValue (get(), juce::dontSendNotification);
+        auto* v = new juce::Label ({}, show (get()));
         v->setJustificationType (juce::Justification::centredRight);
         v->setFont (font (12));
         v->setColour (juce::Label::textColourId, main.pal().text);
@@ -580,13 +610,19 @@ private:
         body.addAndMakeVisible (v);
         items.add (s);
         items.add (v);
+        refreshers.push_back ([s, v, get, show]
+        {
+            if (s->isMouseButtonDown()) return;
+            s->setValue (get(), juce::dontSendNotification);
+            v->setText (show (s->getValue()), juce::dontSendNotification);
+        });
         y += 32;
-        if (label == "Volume" && tab == 2) meterY = y + 4;
     }
 
-    void toggle (const juce::String& label, bool on, std::function<void()> flip)
+    void toggle (const juce::String& label, std::function<bool()> on, std::function<void()> flip)
     {
-        auto* b = new Pill (label, flip, [on] { return on; });
+        auto* b = new Pill (label, flip, on);
+        b->dark = &main.session.dark;
         b->filledWhenOn = true;
         b->setBounds (14, y, width() - 28, 30);
         body.addAndMakeVisible (b);
@@ -597,6 +633,7 @@ private:
     void button (const juce::String& label, std::function<void()> action)
     {
         auto* b = new Pill (label, action);
+        b->dark = &main.session.dark;
         b->setBounds (14, y, width() - 28, 30);
         body.addAndMakeVisible (b);
         items.add (b);
@@ -608,55 +645,57 @@ private:
         auto* target = main.session.targetTrack();
         if (target == nullptr) { heading ("Add a track to start."); return; }
         auto id = target->id;
-        auto t = *target;
-        auto change = [this, id] (std::function<void (Track&)> f) { main.session.edit ([&] (Project& p) { auto i = p.indexOf (id); if (i >= 0) f (p.tracks[(size_t) i]); }); };
+        auto name = target->name;
+        auto change = [this, id] (const std::function<void (Track&)>& f) { main.session.editTrack (id, f); };
+        auto read = [this, id] (auto f)
+        {
+            using R = decltype (f (std::declval<const Track&>()));
+            return [this, id, f] { auto* t = main.session.track (id); return t != nullptr ? f (*t) : R {}; };
+        };
+        auto db = [] (double v) { return juce::String ((int) v) + " dB"; };
+        auto percent = [] (double v) { return juce::String ((int) v) + " %"; };
         y += 6;
-        heading (t.name);
+        heading (name);
         if (tab == 0)
         {
-            slider ("Boost", 0, 24, t.boost, [change] (double v) { change ([v] (Track& t) { t.boost = (float) std::round (v); }); },
+            slider ("Boost", 0, 24, read ([] (const Track& t) { return (double) t.boost; }), [change] (double v) { change ([v] (Track& t) { t.boost = (float) std::round (v); }); },
                     [] (double v) { return v < 0.5 ? juce::String ("Off") : "+" + juce::String ((int) std::round (v)) + " dB"; });
-            toggle (t.armed ? "Armed" : "Arm", t.armed, [change] { change ([] (Track& t) { t.armed = ! t.armed; }); });
-            toggle ("Monitor", t.monitor, [change] { change ([] (Track& t) { t.monitor = ! t.monitor; }); });
+            toggle (target->armed ? "Armed" : "Arm", read ([] (const Track& t) { return t.armed; }), [change] { change ([] (Track& t) { t.armed = ! t.armed; }); });
+            toggle ("Monitor", read ([] (const Track& t) { return t.monitor; }), [change] { change ([] (Track& t) { t.monitor = ! t.monitor; }); });
         }
-        slider ("Volume", 0, 1, Gain::position (t.volume), [change] (double v) { change ([v] (Track& t) { t.volume = Gain::gain (v); }); },
+        slider ("Volume", 0, 1, read ([] (const Track& t) { return Gain::position (t.volume); }), [change] (double v) { change ([v] (Track& t) { t.volume = Gain::gain (v); }); },
                 [] (double v) { return Gain::dbText (Gain::gain (v)); });
-        slider ("Pan", -1, 1, t.pan, [change] (double v) { change ([v] (Track& t) { t.pan = (float) v; }); },
+        slider ("Pan", -1, 1, read ([] (const Track& t) { return (double) t.pan; }), [change] (double v) { change ([v] (Track& t) { t.pan = (float) v; }); },
                 [] (double v) { return std::abs (v) < 0.005 ? juce::String ("C") : (v < 0 ? "L" : "R") + juce::String ((int) std::round (std::abs (v) * 100)); });
         heading ("Effects");
-        toggle ("Noise Gate", t.gate.enabled, [change] { change ([] (Track& t) { t.gate.enabled = ! t.gate.enabled; }); });
-        if (t.gate.enabled)
-            slider ("Threshold", -80, -10, t.gate.threshold, [change] (double v) { change ([v] (Track& t) { t.gate.threshold = (float) v; }); },
-                    [] (double v) { return juce::String ((int) v) + " dB"; });
-        toggle ("Low Cut (80 Hz)", t.gate.lowCut, [change] { change ([] (Track& t) { t.gate.lowCut = ! t.gate.lowCut; }); });
-        toggle (t.gate.humHz == 0 ? juce::String ("Hum Filter: Off") : "Hum Filter: " + juce::String (t.gate.humHz) + " Hz", t.gate.humHz != 0,
+        auto& now = *target;
+        toggle ("Noise Gate", read ([] (const Track& t) { return t.gate.enabled; }), [change] { change ([] (Track& t) { t.gate.enabled = ! t.gate.enabled; }); });
+        if (now.gate.enabled)
+            slider ("Threshold", -80, -10, read ([] (const Track& t) { return (double) t.gate.threshold; }), [change] (double v) { change ([v] (Track& t) { t.gate.threshold = (float) v; }); }, db);
+        toggle ("Low Cut (80 Hz)", read ([] (const Track& t) { return t.gate.lowCut; }), [change] { change ([] (Track& t) { t.gate.lowCut = ! t.gate.lowCut; }); });
+        toggle (now.gate.humHz == 0 ? juce::String ("Hum Filter: Off") : "Hum Filter: " + juce::String (now.gate.humHz) + " Hz", read ([] (const Track& t) { return t.gate.humHz != 0; }),
                 [change] { change ([] (Track& t) { t.gate.humHz = t.gate.humHz == 0 ? 50 : t.gate.humHz == 50 ? 60 : 0; }); });
-        toggle ("EQ (9-Band)", t.eq.enabled, [change] { change ([] (Track& t) { t.eq.enabled = ! t.eq.enabled; }); });
-        if (t.eq.enabled)
-            for (int b = 0; b < 9; ++b)
-                slider (EQSettings::bandInfo()[(size_t) b].shortName, -12, 12, t.eq.bands[(size_t) b],
-                        [change, b] (double v) { change ([v, b] (Track& t) { t.eq.bands[(size_t) b] = (float) (std::round (v * 2) / 2); }); },
+        toggle ("EQ (9-Band)", read ([] (const Track& t) { return t.eq.enabled; }), [change] { change ([] (Track& t) { t.eq.enabled = ! t.eq.enabled; }); });
+        if (now.eq.enabled)
+            for (size_t b = 0; b < 9; ++b)
+                slider (EQSettings::bandInfo()[b].shortName, -12, 12, read ([b] (const Track& t) { return (double) t.eq.bands[b]; }),
+                        [change, b] (double v) { change ([v, b] (Track& t) { t.eq.bands[b] = (float) (std::round (v * 2) / 2); }); },
                         [] (double v) { return juce::String (v, 1) + " dB"; });
-        toggle ("Compressor", t.comp.enabled, [change] { change ([] (Track& t) { t.comp.enabled = ! t.comp.enabled; }); });
-        if (t.comp.enabled)
+        toggle ("Compressor", read ([] (const Track& t) { return t.comp.enabled; }), [change] { change ([] (Track& t) { t.comp.enabled = ! t.comp.enabled; }); });
+        if (now.comp.enabled)
         {
-            slider ("Threshold", -40, 0, t.comp.threshold, [change] (double v) { change ([v] (Track& t) { t.comp.threshold = (float) v; }); },
-                    [] (double v) { return juce::String ((int) v) + " dB"; });
-            slider ("Makeup", 0, 20, t.comp.makeup, [change] (double v) { change ([v] (Track& t) { t.comp.makeup = (float) v; }); },
-                    [] (double v) { return juce::String ((int) v) + " dB"; });
+            slider ("Threshold", -40, 0, read ([] (const Track& t) { return (double) t.comp.threshold; }), [change] (double v) { change ([v] (Track& t) { t.comp.threshold = (float) v; }); }, db);
+            slider ("Makeup", 0, 20, read ([] (const Track& t) { return (double) t.comp.makeup; }), [change] (double v) { change ([v] (Track& t) { t.comp.makeup = (float) v; }); }, db);
         }
-        toggle ("Delay (Sync)", t.delay.enabled, [change] { change ([] (Track& t) { t.delay.enabled = ! t.delay.enabled; }); });
-        if (t.delay.enabled)
+        toggle ("Delay (Sync)", read ([] (const Track& t) { return t.delay.enabled; }), [change] { change ([] (Track& t) { t.delay.enabled = ! t.delay.enabled; }); });
+        if (now.delay.enabled)
         {
-            slider ("Repeats", 0, 90, t.delay.feedback, [change] (double v) { change ([v] (Track& t) { t.delay.feedback = (float) v; }); },
-                    [] (double v) { return juce::String ((int) v) + " %"; });
-            slider ("Mix", 0, 100, t.delay.mix, [change] (double v) { change ([v] (Track& t) { t.delay.mix = (float) v; }); },
-                    [] (double v) { return juce::String ((int) v) + " %"; });
+            slider ("Repeats", 0, 90, read ([] (const Track& t) { return (double) t.delay.feedback; }), [change] (double v) { change ([v] (Track& t) { t.delay.feedback = (float) v; }); }, percent);
+            slider ("Mix", 0, 100, read ([] (const Track& t) { return (double) t.delay.mix; }), [change] (double v) { change ([v] (Track& t) { t.delay.mix = (float) v; }); }, percent);
         }
-        toggle ("Reverb", t.reverb.enabled, [change] { change ([] (Track& t) { t.reverb.enabled = ! t.reverb.enabled; }); });
-        if (t.reverb.enabled)
-            slider ("Mix", 0, 100, t.reverb.mix, [change] (double v) { change ([v] (Track& t) { t.reverb.mix = (float) v; }); },
-                    [] (double v) { return juce::String ((int) v) + " %"; });
+        toggle ("Reverb", read ([] (const Track& t) { return t.reverb.enabled; }), [change] { change ([] (Track& t) { t.reverb.enabled = ! t.reverb.enabled; }); });
+        if (now.reverb.enabled)
+            slider ("Mix", 0, 100, read ([] (const Track& t) { return (double) t.reverb.mix; }), [change] (double v) { change ([v] (Track& t) { t.reverb.mix = (float) v; }); }, percent);
         y += 10;
         button ("Delete Track", [this, id]
         {
@@ -672,10 +711,31 @@ private:
     juce::OwnedArray<Pill> tabs;
     juce::OwnedArray<juce::Component> items;
     std::vector<Text> labels;
+    std::vector<std::function<void()>> refreshers;
+    juce::String builtStructure;
     int tab = 0, y = 4, meterY = 0;
     juce::Viewport view;
     Body body { *this };
     bool meters = false;
+};
+
+// MARK: Ribbon
+
+class RibbonStrip : public juce::Component
+{
+public:
+    explicit RibbonStrip (MainComponent& m) : main (m) {}
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setFont (font (11));
+        g.setColour (main.pal().secondary);
+        for (size_t i = 0; i < main.ribbonGroupStarts.size(); ++i)
+            g.drawText (main.ribbonGroups[(int) i], main.ribbonButtons[main.ribbonGroupStarts[i]]->getX(), 6, 220, 16, juce::Justification::left);
+    }
+
+private:
+    MainComponent& main;
 };
 
 // MARK: Main component
@@ -699,7 +759,7 @@ MainComponent::MainComponent()
         b->filledWhenOn = true;
         b->fontSize = 14;
         b->setTooltip (juce::String ("Ctrl+") + juce::String (i + 1));
-        addAndMakeVisible (b);
+        show (*b);
     }
     fileMenu = std::make_unique<Pill> ("File", [this]
     {
@@ -724,21 +784,29 @@ MainComponent::MainComponent()
     inspectorButton = std::make_unique<Pill> ("Inspector", [this] { session.showInspector = ! session.showInspector; session.settings->setValue ("showInspector", session.showInspector); resized(); repaint(); },
                                               [this] { return session.showInspector; });
     for (auto* b : { fileMenu.get(), saveButton.get(), exportButton.get(), deviceButton.get(), micButton.get(), themeButton.get(), inspectorButton.get() })
-        addAndMakeVisible (b);
+        show (*b);
     titleLabel.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (titleLabel);
 
+    ribbonStrip = std::make_unique<RibbonStrip> (*this);
+    ribbonView.setViewedComponent (ribbonStrip.get(), false);
+    ribbonView.setScrollBarsShown (false, true);
+    ribbonView.setScrollBarThickness (8);
+    addAndMakeVisible (ribbonView);
+
     // Tracks
     addTrackButton = std::make_unique<Pill> ("+ Add", [this] { session.addTrack(); });
-    addAndMakeVisible (*addTrackButton);
+    show (*addTrackButton);
+    cardHost.setInterceptsMouseClicks (false, true);
+    addAndMakeVisible (cardHost);
     lanes = std::make_unique<LaneArea> (*this);
     addAndMakeVisible (*lanes);
     inspector = std::make_unique<Inspector> (*this);
     addAndMakeVisible (*inspector);
     addAndMakeVisible (vScroll);
     addAndMakeVisible (hScroll);
-    vGlue.moved = [this] (double v) { scrollY = v; layoutCards(); lanes->repaint(); };
-    hGlue.moved = [this] (double v) { scrollX = v; lanes->repaint(); };
+    vGlue.moved = [this] (double v) { setScroll (scrollX, v); };
+    hGlue.moved = [this] (double v) { setScroll (v, scrollY); };
     vScroll.addListener (&vGlue);
     hScroll.addListener (&hGlue);
 
@@ -753,15 +821,15 @@ MainComponent::MainComponent()
     playButton->setTooltip ("Play / Pause (Space)");
     forwardButton = std::make_unique<Pill> (">>", [this] { session.setPosition (session.position() + 5); }, std::function<bool()>(), juce::Colour(), true);
     stopButton = std::make_unique<Pill> ("STOP", [this] { session.stop(); }, std::function<bool()>(), juce::Colour(), true);
-    metronomeButton = std::make_unique<Pill> ("Click", [this] { session.edit ([] (Project& p) { p.metronome = ! p.metronome; }); }, [this] { return session.project().metronome; });
-    countInButton = std::make_unique<Pill> ("Count-in", [this] { session.edit ([] (Project& p) { p.countIn = ! p.countIn; }); }, [this] { return session.project().countIn; });
-    snapButton = std::make_unique<Pill> ("Snap", [this] { session.edit ([] (Project& p) { p.snap = ! p.snap; }); }, [this] { return session.project().snap; });
-    loopButton = std::make_unique<Pill> ("Loop", [this] { session.toggleLoop(); }, [this] { return session.project().loopEnabled; });
-    zoomOut = std::make_unique<Pill> ("-", [this] { session.pixelsPerSecond = juce::jmax (5.0, session.pixelsPerSecond / 1.5); lanes->repaint(); });
-    zoomIn = std::make_unique<Pill> ("+", [this] { session.pixelsPerSecond = juce::jmin (800.0, session.pixelsPerSecond * 1.5); lanes->repaint(); });
+    metronomeButton = flagPill ("Click", &Project::metronome);
+    countInButton = flagPill ("Count-in", &Project::countIn);
+    snapButton = flagPill ("Snap", &Project::snap);
+    loopButton = flagPill ("Loop", &Project::loopEnabled);
+    zoomOut = std::make_unique<Pill> ("-", [this] { zoom (1 / 1.5); });
+    zoomIn = std::make_unique<Pill> ("+", [this] { zoom (1.5); });
     for (auto* b : { recordButton.get(), backButton.get(), playButton.get(), forwardButton.get(), stopButton.get(), metronomeButton.get(),
                      countInButton.get(), snapButton.get(), loopButton.get(), zoomOut.get(), zoomIn.get() })
-        addAndMakeVisible (b);
+        show (*b);
     timeLabel.setFont (font (20, false));
     addAndMakeVisible (timeLabel);
     tempoLabel.setEditable (false, true, false);
@@ -778,7 +846,8 @@ MainComponent::MainComponent()
     banner.setJustificationType (juce::Justification::centredLeft);
     addChildComponent (banner);
     bannerClose = std::make_unique<Pill> ("x", [this] { session.problem = {}; refresh(); });
-    addChildComponent (*bannerClose);
+    show (*bannerClose);
+    bannerClose->setVisible (false);
 
     if (session.problem.isEmpty() && session.engine.deviceName() == "No audio device")
         session.problem = "No audio device is open. Click Audio Device to choose one.";
@@ -796,6 +865,20 @@ MainComponent::~MainComponent()
 }
 
 void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*) { refresh(); }
+
+std::unique_ptr<Pill> MainComponent::flagPill (const juce::String& text, bool Project::* flag)
+{
+    return std::make_unique<Pill> (text, [this, flag] { session.toggle (flag); }, [this, flag] { return session.project().*flag; });
+}
+
+void MainComponent::editTarget (const std::function<void (Track&)>& change)
+{
+    if (auto* t = session.targetTrack())
+    {
+        auto id = t->id;
+        session.editTrack (id, change);
+    }
+}
 
 void MainComponent::refresh()
 {
@@ -824,8 +907,6 @@ void MainComponent::refresh()
     titleLabel.setColour (juce::Label::textColourId, p.secondary);
     tempoLabel.setText (juce::String (session.project().tempo, 0) + " BPM  " + juce::String (session.project().beatsPerBar) + "/4", juce::dontSendNotification);
     if (! masterSlider.isMouseButtonDown()) masterSlider.setValue (Gain::position (session.project().masterVolume), juce::dontSendNotification);
-    playButton->setButtonText (session.isPlaying() && ! session.isRecording() ? "PAUSE" : "PLAY");
-    recordButton->setButtonText (session.isRecording() ? "STOP REC" : "REC");
 
     // Track cards follow the project's tracks.
     auto& tracks = session.project().tracks;
@@ -834,20 +915,17 @@ void MainComponent::refresh()
     if (! same)
     {
         cards.clear();
-        for (auto& t : tracks) addAndMakeVisible (cards.add (new TrackCard (*this, t.id)));
-        layoutCards();
+        for (auto& t : tracks) cardHost.addAndMakeVisible (cards.add (new TrackCard (*this, t.id)));
     }
     for (auto* c : cards) c->update();
 
-    if (builtFor != session.workspace || ribbonButtons.isEmpty() || builtTracks != (int) tracks.size()
-        || inspector->getWidth() == 0)
+    if (builtFor != session.workspace)
     {
         buildRibbon();
         inspector->followWorkspace (session.workspace);
         builtFor = session.workspace;
-        builtTracks = (int) tracks.size();
     }
-    else inspector->rebuild();
+    else inspector->sync();
 
     updateLiveText();
     banner.setText (session.problem, juce::dontSendNotification);
@@ -866,7 +944,8 @@ void MainComponent::addTool (const juce::String& group, std::unique_ptr<Pill> b)
         ribbonGroups.add (group);
         ribbonGroupStarts.push_back (ribbonButtons.size());
     }
-    addAndMakeVisible (*b);
+    b->dark = &session.dark;
+    ribbonStrip->addAndMakeVisible (*b);
     ribbonButtons.add (b.release());
 }
 
@@ -876,26 +955,19 @@ void MainComponent::buildRibbon()
     ribbonGroups.clear();
     ribbonGroupStarts.clear();
     auto& s = session;
-    auto onTrack = [this] (std::function<void (Track&)> f)
-    {
-        auto* t = session.targetTrack();
-        if (t == nullptr) return;
-        auto id = t->id;
-        session.edit ([&] (Project& p) { auto i = p.indexOf (id); if (i >= 0) f (p.tracks[(size_t) i]); });
-    };
     auto trackFlag = [this] (std::function<bool (const Track&)> f) { return [this, f] { auto* t = session.targetTrack(); return t != nullptr && f (*t); }; };
     switch (s.workspace)
     {
         case Workspace::record:
         {
-            auto arm = std::make_unique<Pill> ("Arm", [=] { onTrack ([] (Track& t) { t.armed = ! t.armed; }); }, trackFlag ([] (auto& t) { return t.armed; }), palette (false).record);
+            auto arm = std::make_unique<Pill> ("Arm", [=] { editTarget ([] (Track& t) { t.armed = ! t.armed; }); }, trackFlag ([] (auto& t) { return t.armed; }), palette (false).record);
             addTool ("Recording", std::move (arm));
             addTool ("Recording", std::make_unique<Pill> ("Disarm All", [this] { session.edit ([] (Project& p) { for (auto& t : p.tracks) t.armed = false; }); }));
             addTool ("Recording", std::make_unique<Pill> ("Add Track", [this] { session.addTrack(); }));
-            addTool ("Monitoring", std::make_unique<Pill> ("Monitor", [=] { onTrack ([] (Track& t) { t.monitor = ! t.monitor; }); }, trackFlag ([] (auto& t) { return t.monitor; })));
+            addTool ("Monitoring", std::make_unique<Pill> ("Monitor", [=] { editTarget ([] (Track& t) { t.monitor = ! t.monitor; }); }, trackFlag ([] (auto& t) { return t.monitor; })));
             addTool ("Monitoring", std::make_unique<Pill> ("Mic On/Off", [this] { session.toggleInput(); }, [this] { return ! session.inputOff; }));
-            addTool ("Recording Tools", std::make_unique<Pill> ("Count-in", [this] { session.edit ([] (Project& p) { p.countIn = ! p.countIn; }); }, [this] { return session.project().countIn; }));
-            addTool ("Recording Tools", std::make_unique<Pill> ("Metronome", [this] { session.edit ([] (Project& p) { p.metronome = ! p.metronome; }); }, [this] { return session.project().metronome; }));
+            addTool ("Recording Tools", flagPill ("Count-in", &Project::countIn));
+            addTool ("Recording Tools", flagPill ("Metronome", &Project::metronome));
             break;
         }
         case Workspace::edit:
@@ -921,32 +993,68 @@ void MainComponent::buildRibbon()
                 })));
                 addTool ("Clean-up", std::make_unique<Pill> ("Custom...", withClip ([this] (auto& r) { showCustomCleanUp (*this, r); })));
             }
-            addTool ("Timeline", std::make_unique<Pill> ("Snap", [this] { session.edit ([] (Project& p) { p.snap = ! p.snap; }); }, [this] { return session.project().snap; }));
-            addTool ("Timeline", std::make_unique<Pill> ("Loop", [this] { session.toggleLoop(); }, [this] { return session.project().loopEnabled; }));
+            addTool ("Timeline", flagPill ("Snap", &Project::snap));
+            addTool ("Timeline", flagPill ("Loop", &Project::loopEnabled));
             addTool ("Timeline", std::make_unique<Pill> ("Loop Start Here", [this] { auto t = session.position(); session.edit ([t] (Project& p) { p.loopStart = t; if (p.loopEnd <= t) p.loopEnd = t + 4; }); }));
             addTool ("Timeline", std::make_unique<Pill> ("Loop End Here", [this] { auto t = session.position(); session.edit ([t] (Project& p) { p.loopEnd = juce::jmax (p.loopStart + 0.1, t); }); }));
             break;
         case Workspace::mix:
-            addTool ("Channel", std::make_unique<Pill> ("Mute", [=] { onTrack ([] (Track& t) { t.mute = ! t.mute; }); }, trackFlag ([] (auto& t) { return t.mute; }), palette (false).mute));
-            addTool ("Channel", std::make_unique<Pill> ("Solo", [=] { onTrack ([] (Track& t) { t.solo = ! t.solo; }); }, trackFlag ([] (auto& t) { return t.solo; }), palette (false).solo));
-            addTool ("Track Effects", std::make_unique<Pill> ("Noise Gate", [=] { onTrack ([] (Track& t) { t.gate.enabled = ! t.gate.enabled; }); }, trackFlag ([] (auto& t) { return t.gate.enabled; })));
-            addTool ("Track Effects", std::make_unique<Pill> ("EQ", [=] { onTrack ([] (Track& t) { t.eq.enabled = ! t.eq.enabled; }); }, trackFlag ([] (auto& t) { return t.eq.enabled; })));
-            addTool ("Track Effects", std::make_unique<Pill> ("Compressor", [=] { onTrack ([] (Track& t) { t.comp.enabled = ! t.comp.enabled; }); }, trackFlag ([] (auto& t) { return t.comp.enabled; })));
-            addTool ("Track Effects", std::make_unique<Pill> ("Delay", [=] { onTrack ([] (Track& t) { t.delay.enabled = ! t.delay.enabled; }); }, trackFlag ([] (auto& t) { return t.delay.enabled; })));
-            addTool ("Track Effects", std::make_unique<Pill> ("Reverb", [=] { onTrack ([] (Track& t) { t.reverb.enabled = ! t.reverb.enabled; }); }, trackFlag ([] (auto& t) { return t.reverb.enabled; })));
+            addTool ("Channel", std::make_unique<Pill> ("Mute", [=] { editTarget ([] (Track& t) { t.mute = ! t.mute; }); }, trackFlag ([] (auto& t) { return t.mute; }), palette (false).mute));
+            addTool ("Channel", std::make_unique<Pill> ("Solo", [=] { editTarget ([] (Track& t) { t.solo = ! t.solo; }); }, trackFlag ([] (auto& t) { return t.solo; }), palette (false).solo));
+            addTool ("Track Effects", std::make_unique<Pill> ("Noise Gate", [=] { editTarget ([] (Track& t) { t.gate.enabled = ! t.gate.enabled; }); }, trackFlag ([] (auto& t) { return t.gate.enabled; })));
+            addTool ("Track Effects", std::make_unique<Pill> ("EQ", [=] { editTarget ([] (Track& t) { t.eq.enabled = ! t.eq.enabled; }); }, trackFlag ([] (auto& t) { return t.eq.enabled; })));
+            addTool ("Track Effects", std::make_unique<Pill> ("Compressor", [=] { editTarget ([] (Track& t) { t.comp.enabled = ! t.comp.enabled; }); }, trackFlag ([] (auto& t) { return t.comp.enabled; })));
+            addTool ("Track Effects", std::make_unique<Pill> ("Delay", [=] { editTarget ([] (Track& t) { t.delay.enabled = ! t.delay.enabled; }); }, trackFlag ([] (auto& t) { return t.delay.enabled; })));
+            addTool ("Track Effects", std::make_unique<Pill> ("Reverb", [=] { editTarget ([] (Track& t) { t.reverb.enabled = ! t.reverb.enabled; }); }, trackFlag ([] (auto& t) { return t.reverb.enabled; })));
             break;
     }
 }
 
 void MainComponent::layoutCards()
 {
-    auto top = Layout::topBar + Layout::ribbon + Layout::ruler;
     for (int i = 0; i < cards.size(); ++i)
+        cards[i]->setBounds (10, i * Layout::row - (int) scrollY, Layout::trackColumn - 20, Layout::row);
+}
+
+void MainComponent::zoom (double factor)
+{
+    session.pixelsPerSecond = juce::jlimit (5.0, 800.0, session.pixelsPerSecond * factor);
+    setScroll (scrollX, scrollY);
+}
+
+void MainComponent::setScroll (double x, double y)
+{
+    scrollX = x;
+    scrollY = y;
+    updateScrollBars();
+    lanes->repaint();
+}
+
+void MainComponent::updateScrollBars()
+{
+    auto height = juce::jmax ((double) lanes->getHeight(), (double) session.project().tracks.size() * Layout::row + Layout::ruler + 40);
+    auto width = juce::jmax ((double) lanes->getWidth(), (std::max ({ session.project().duration(), session.project().loopEnd, session.position() }) + 60) * session.pixelsPerSecond);
+    scrollX = juce::jlimit (0.0, width - lanes->getWidth(), scrollX);
+    scrollY = juce::jlimit (0.0, height - lanes->getHeight(), scrollY);
+    vScroll.setRangeLimits (0, height);
+    vScroll.setCurrentRange (scrollY, lanes->getHeight(), juce::dontSendNotification);
+    hScroll.setRangeLimits (0, width);
+    hScroll.setCurrentRange (scrollX, lanes->getWidth(), juce::dontSendNotification);
+    layoutCards();
+}
+
+void MainComponent::layoutRibbon()
+{
+    int x = 14;
+    for (int i = 0; i < ribbonButtons.size(); ++i)
     {
-        auto y = top + i * Layout::row - (int) scrollY;
-        cards[i]->setBounds (10, y, Layout::trackColumn - 20, Layout::row);
-        cards[i]->setVisible (y + Layout::row > top && y < getHeight() - Layout::transport - Layout::status);
+        bool startsGroup = std::find (ribbonGroupStarts.begin(), ribbonGroupStarts.end(), i) != ribbonGroupStarts.end();
+        if (startsGroup && i > 0) x += 22;
+        auto w = juce::jmax (60, juce::GlyphArrangement::getStringWidthInt (font (13, true), ribbonButtons[i]->getButtonText()) + 26);
+        ribbonButtons[i]->setBounds (x, 26, w, 30);
+        x += w + 6;
     }
+    ribbonStrip->setSize (x + 8, Layout::ribbon - ribbonView.getScrollBarThickness());
 }
 
 void MainComponent::resized()
@@ -966,16 +1074,8 @@ void MainComponent::resized()
     titleLabel.setBounds (top);
 
     // Ribbon
-    auto ribbon = b.removeFromTop (Layout::ribbon).reduced (14, 0);
-    int x = ribbon.getX();
-    for (int i = 0; i < ribbonButtons.size(); ++i)
-    {
-        bool startsGroup = std::find (ribbonGroupStarts.begin(), ribbonGroupStarts.end(), i) != ribbonGroupStarts.end();
-        if (startsGroup && i > 0) x += 22;
-        auto w = juce::jmax (60, juce::GlyphArrangement::getStringWidthInt (font (13, true), ribbonButtons[i]->getButtonText()) + 26);
-        ribbonButtons[i]->setBounds (x, ribbon.getY() + 26, w, 30);
-        x += w + 6;
-    }
+    ribbonView.setBounds (b.removeFromTop (Layout::ribbon));
+    layoutRibbon();
 
     // Bottom
     auto status = b.removeFromBottom (Layout::status);
@@ -1011,14 +1111,8 @@ void MainComponent::resized()
     vScroll.setBounds (b.removeFromRight (12));
     hScroll.setBounds (b.removeFromBottom (12));
     lanes->setBounds (b);
-    layoutCards();
-
-    auto rows = (int) session.project().tracks.size();
-    vScroll.setRangeLimits (0, juce::jmax ((double) lanes->getHeight(), (double) rows * Layout::row + Layout::ruler + 40));
-    vScroll.setCurrentRange (scrollY, lanes->getHeight(), juce::dontSendNotification);
-    auto width = (juce::jmax (session.project().duration(), session.project().loopEnd) + 60) * session.pixelsPerSecond;
-    hScroll.setRangeLimits (0, juce::jmax ((double) lanes->getWidth(), width));
-    hScroll.setCurrentRange (scrollX, lanes->getWidth(), juce::dontSendNotification);
+    cardHost.setBounds (column.getX(), lanes->getY() + Layout::ruler, column.getWidth(), lanes->getHeight() - Layout::ruler);
+    updateScrollBars();
 
     auto bannerArea = juce::Rectangle<int> (lanes->getX() + 40, lanes->getBottom() - 64, juce::jmin (620, lanes->getWidth() - 80), 44);
     banner.setBounds (bannerArea);
@@ -1035,12 +1129,6 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (p.border);
     g.drawHorizontalLine (Layout::topBar, 0, (float) getWidth());
     g.drawHorizontalLine (Layout::topBar + Layout::ribbon - 1, 0, (float) getWidth());
-    // Ribbon group labels
-    g.setFont (font (11));
-    g.setColour (p.secondary);
-    for (size_t i = 0; i < ribbonGroupStarts.size(); ++i)
-        if (auto* first = ribbonButtons[ribbonGroupStarts[i]])
-            g.drawText (ribbonGroups[(int) i], first->getX(), Layout::topBar + 6, 220, 16, juce::Justification::left);
     // Tracks header
     g.setColour (p.text);
     g.setFont (font (18, true));
@@ -1067,7 +1155,7 @@ void MainComponent::timerCallback()
     if (session.isPlaying())
     {
         auto x = session.position() * session.pixelsPerSecond;
-        if (x > scrollX + lanes->getWidth() - 40 || x < scrollX) { scrollX = juce::jmax (0.0, x - 40); hScroll.setCurrentRange (scrollX, lanes->getWidth(), juce::dontSendNotification); }
+        if (x > scrollX + lanes->getWidth() - 40 || x < scrollX) setScroll (x - 40, scrollY);
     }
     lanes->repaint();
     for (auto* c : cards) c->repaint();
@@ -1104,7 +1192,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (cmd && k.getKeyCode() == 'I') { importAudio(); return true; }
     if (cmd && k.getKeyCode() == 'E') { exportMix(); return true; }
     if (cmd && k.getKeyCode() == 'T') { session.addTrack(); return true; }
-    if (cmd && c >= '1' && c <= '3') { session.workspace = (Workspace) (c - '1'); refresh(); return true; }
+    if (cmd && k.getKeyCode() >= '1' && k.getKeyCode() <= '3') { session.workspace = (Workspace) (k.getKeyCode() - '1'); refresh(); return true; }
     if (cmd) return false;
     if (k == juce::KeyPress::spaceKey) { session.togglePlay(); return true; }
     if (k == juce::KeyPress::returnKey) { if (shift) session.goToEnd(); else session.returnToStart(); return true; }
@@ -1115,12 +1203,10 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     {
         case 'r': session.toggleRecord(); return true;
         case 's': session.splitAtPlayhead(); return true;
-        case 'l': session.toggleLoop(); return true;
-        case 'k': session.edit ([] (Project& p) { p.metronome = ! p.metronome; }); return true;
-        case 'g': session.edit ([] (Project& p) { p.snap = ! p.snap; }); return true;
-        case 'i':
-            if (auto* t = session.targetTrack()) { auto id = t->id; session.edit ([id] (Project& p) { auto i = p.indexOf (id); if (i >= 0) p.tracks[(size_t) i].monitor = ! p.tracks[(size_t) i].monitor; }); }
-            return true;
+        case 'l': session.toggle (&Project::loopEnabled); return true;
+        case 'k': session.toggle (&Project::metronome); return true;
+        case 'g': session.toggle (&Project::snap); return true;
+        case 'i': editTarget ([] (Track& t) { t.monitor = ! t.monitor; }); return true;
         default: return false;
     }
 }
@@ -1140,14 +1226,7 @@ void MainComponent::showAudioSettings()
 {
     auto* selector = new juce::AudioDeviceSelectorComponent (session.engine.devices, 1, 8, 2, 2, false, false, false, false);
     selector->setSize (520, 420);
-    juce::DialogWindow::LaunchOptions o;
-    o.content.setOwned (selector);
-    o.dialogTitle = "Audio Device";
-    o.dialogBackgroundColour = pal().surface;
-    o.escapeKeyTriggersCloseButton = true;
-    o.useNativeTitleBar = true;
-    o.resizable = false;
-    o.launchAsync();
+    launchDialog (*this, selector, "Audio Device");
 }
 
 void MainComponent::openProject()

@@ -49,9 +49,24 @@ juce::String ClipProcessing::summary() const
 
 void Clip::normalise()
 {
+    start = juce::jmax (0.0, start);
+    if (fileLength > 0)
+    {
+        offset = juce::jlimit (0.0, juce::jmax (0.0, fileLength - 0.01), offset);
+        duration = juce::jmin (juce::jmax (0.01, duration), fileLength - offset);
+    }
     duration = juce::jmax (0.0, duration);
     fadeIn = juce::jlimit (0.0, duration, fadeIn);
     fadeOut = juce::jlimit (0.0, duration - fadeIn, fadeOut);
+}
+
+std::pair<Clip, Clip> Clip::split (double time) const
+{
+    auto left = *this, right = *this;
+    left.duration = time - start; left.fadeOut = 0; left.normalise();
+    right.id = newId();
+    right.offset = offset + (time - start); right.start = time; right.duration = end() - time; right.fadeIn = 0; right.normalise();
+    return { left, right };
 }
 
 bool Clip::operator== (const Clip& o) const
@@ -107,14 +122,14 @@ var leftovers (const var& o, std::initializer_list<const char*> known)
 {
     auto* src = o.getDynamicObject();
     if (src == nullptr) return {};
-    auto* out = new juce::DynamicObject();
+    juce::DynamicObject::Ptr out = new juce::DynamicObject();
     for (auto& p : src->getProperties())
     {
         bool isKnown = false;
         for (auto* k : known) if (p.name.toString() == k) { isKnown = true; break; }
         if (! isKnown) out->setProperty (p.name, p.value);
     }
-    return out->getProperties().isEmpty() ? var() : var (out);
+    return out->getProperties().isEmpty() ? var() : var (out.get());
 }
 
 void addExtra (juce::DynamicObject* o, const var& extra)

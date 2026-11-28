@@ -3,13 +3,41 @@
 
 namespace timbra
 {
-bool writeWav (const juce::File& file, const juce::AudioBuffer<float>& audio, double rate, int bits)
+std::unique_ptr<juce::AudioFormatWriter> makeWavWriter (const juce::File& file, double rate, int channels, int bits)
 {
     file.deleteFile();
-    juce::WavAudioFormat wav;
-    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (file.createOutputStream().release(), rate,
-                                                                      (unsigned) audio.getNumChannels(), bits, {}, 0));
+    file.getParentDirectory().createDirectory();
+    auto stream = file.createOutputStream();
+    if (stream == nullptr) return nullptr;
+    std::unique_ptr<juce::AudioFormatWriter> w (juce::WavAudioFormat().createWriterFor (stream.get(), rate, (unsigned) channels, bits, {}, 0));
+    if (w != nullptr) stream.release();          // the writer owns the stream now
+    return w;
+}
+
+bool writeWav (const juce::File& file, const juce::AudioBuffer<float>& audio, double rate, int bits)
+{
+    auto w = makeWavWriter (file, rate, audio.getNumChannels(), bits);
     return w != nullptr && w->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
+}
+
+juce::File bundledTool (const juce::String& baseName)
+{
+   #if JUCE_WINDOWS
+    auto name = baseName + ".exe";
+   #else
+    auto name = baseName;
+   #endif
+    auto f = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile (name);
+    return f.existsAsFile() ? f : juce::File();
+}
+
+juce::AudioBuffer<float> exactLength (const juce::AudioBuffer<float>& in, int channels, int frames)
+{
+    juce::AudioBuffer<float> out (channels, frames);
+    out.clear();
+    for (int c = 0; c < channels; ++c)
+        out.copyFrom (c, 0, in, c, 0, juce::jmin (frames, in.getNumSamples()));
+    return out;
 }
 
 // MARK: Denoise
@@ -318,13 +346,7 @@ void Enhance::process (juce::AudioBuffer<float>& audio, double rateD, bool enhan
 
 juce::File VoiceClean::tool()
 {
-    auto dir = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
-   #if JUCE_WINDOWS
-    auto f = dir.getChildFile ("deep-filter.exe");
-   #else
-    auto f = dir.getChildFile ("deep-filter");
-   #endif
-    return f.existsAsFile() ? f : juce::File();
+    return bundledTool ("deep-filter");
 }
 
 juce::String VoiceClean::process (const juce::File& source, const juce::File& dest, float strength)
@@ -338,9 +360,7 @@ juce::String VoiceClean::process (const juce::File& source, const juce::File& de
     // The tool reads float or 16-bit WAVs (not 24-bit) and returns 30 ms less than it's given:
     // feed a float copy with 0.1 s of extra silence, then cut the result to the exact length.
     auto total = data->buffer.getNumSamples();
-    juce::AudioBuffer<float> padded (data->buffer.getNumChannels(), total + 4800);
-    padded.clear();
-    for (int c = 0; c < padded.getNumChannels(); ++c) padded.copyFrom (c, 0, data->buffer, c, 0, total);
+    auto padded = exactLength (data->buffer, data->buffer.getNumChannels(), total + 4800);
     auto in = work.getChildFile ("in.wav");
     if (! writeWav (in, padded, data->rate, 32)) { work.deleteRecursively(); return "Couldn't write a temporary file."; }
     juce::ChildProcess p;
@@ -355,10 +375,7 @@ juce::String VoiceClean::process (const juce::File& source, const juce::File& de
         work.deleteRecursively();
         return "Voice Clean couldn't process this recording. " + juce::StringArray::fromLines (log.trim()).joinIntoString (" ").getLastCharacters (200);
     }
-    juce::AudioBuffer<float> exact (cleaned->buffer.getNumChannels(), total);
-    exact.clear();
-    for (int c = 0; c < exact.getNumChannels(); ++c) exact.copyFrom (c, 0, cleaned->buffer, c, 0, juce::jmin (total, cleaned->buffer.getNumSamples()));
-    auto ok = writeWav (dest, exact, data->rate, 24);
+    auto ok = writeWav (dest, exactLength (cleaned->buffer, cleaned->buffer.getNumChannels(), total), data->rate, 24);
     work.deleteRecursively();
     return ok ? juce::String() : "Couldn't write the cleaned recording.";
 }
@@ -370,12 +387,13 @@ juce::String renderProcessing (const juce::File& source, const juce::File& dest,
 {
     auto finishing = s.enhance || s.volume != "unchanged";
     auto current = source;
-    auto temp = dest.getSiblingFile (dest.getFileNameWithoutExtension() + " step.tmp.wav");
+    juce::TemporaryFile temp (".wav");      // removed on every return path
     if (s.noise == "voiceClean")
     {
-        auto error = VoiceClean::process (source, finishing ? temp : dest, s.voiceStrength);
+        auto step = finishing ? temp.getFile() : dest;
+        auto error = VoiceClean::process (source, step, s.voiceStrength);
         if (error.isNotEmpty()) return error;
-        current = finishing ? temp : dest;
+        current = step;
         progress (finishing ? 0.5 : 1.0);
     }
     std::shared_ptr<AudioData> data;
@@ -399,7 +417,6 @@ juce::String renderProcessing (const juce::File& source, const juce::File& dest,
         Enhance::process (data->buffer, data->rate, s.enhance, volume, s.gain, [&] (double p) { progress (start + p * (1 - start)); });
     }
     if (data != nullptr && ! writeWav (dest, data->buffer, data->rate, 24)) return "Couldn't write the cleaned recording.";
-    temp.deleteFile();
     return {};
 }
 

@@ -83,6 +83,8 @@ jobs:
 
       - name: Self-test
         shell: pwsh
+        env:
+          TIMBRA_REQUIRE_AI_TOOLS: "1"
         run: |
           $exe = "windows/build/Timbra_artefacts/Release/Timbra.exe"
           $p = Start-Process -FilePath $exe -ArgumentList "--selftest", "selftest.txt" -Wait -PassThru -WorkingDirectory $PWD

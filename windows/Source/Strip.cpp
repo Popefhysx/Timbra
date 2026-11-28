@@ -17,10 +17,16 @@ void Strip::prepare (double sampleRate, int maxBlock)
 {
     rate = sampleRate;
     juce::dsp::ProcessSpec mono { sampleRate, (juce::uint32) maxBlock, 1 };
-    for (auto* set : { &eqBands[0], &eqBands[1], &eqBands[2], &eqBands[3], &eqBands[4], &eqBands[5], &eqBands[6], &eqBands[7], &eqBands[8],
-                       &hum[0], &hum[1], &hum[2], &lowCut })
+    for (auto* band : { &eqBands[0], &eqBands[1], &eqBands[2], &eqBands[3], &eqBands[4], &eqBands[5], &eqBands[6], &eqBands[7], &eqBands[8],
+                        &hum[0], &hum[1], &hum[2], &lowCut })
     {
-        set->l.prepare (mono); set->r.prepare (mono);
+        // Biquad placeholders size the filter state now, so swapping real coefficients in never allocates.
+        for (auto* f : { &band->l, &band->r })
+        {
+            f->coefficients = new Coefficients (1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+            f->prepare (mono);
+        }
+        band->on = false;
     }
     compressor.prepare ({ sampleRate, (juce::uint32) maxBlock, 2 });
     compressor.setAttack (3.0f);
@@ -33,67 +39,66 @@ void Strip::prepare (double sampleRate, int maxBlock)
     boostSmooth.reset (sampleRate, 0.02);
     faderSmooth.reset (sampleRate, 0.02);
     appliedVersion = -1;
+    current.version = 0;
 }
 
-void Strip::reset()
+Strip::CoefficientPair Strip::pairOf (Coefficients::Ptr c)
 {
-    for (auto& b : eqBands) { b.l.reset(); b.r.reset(); }
-    for (auto& b : hum) { b.l.reset(); b.r.reset(); }
-    lowCut.l.reset(); lowCut.r.reset();
-    compressor.reset();
-    delayLine.clear();
-    delayLP[0] = delayLP[1] = 0;
-    reverb.reset();
-    gateEnv = 0; gateGain = 1;
+    return { c, new Coefficients (*c) };
+}
+
+void Strip::install (Band& band, CoefficientPair& coefficients)
+{
+    band.on = coefficients.l != nullptr;
+    if (band.on)
+    {
+        std::swap (band.l.coefficients, coefficients.l);
+        std::swap (band.r.coefficients, coefficients.r);
+    }
 }
 
 void Strip::apply (const Track& t, bool audible, double tempo)
 {
+    Params p;
+    p.boostGain = t.boostGain();
+    p.fader = audible ? t.volume : 0.0f;
+    p.gate = t.gate;
+    p.eq = t.eq;
+    p.comp = t.comp;
+    p.delay = t.delay;
+    p.reverb = t.reverb;
+    p.tempo = tempo;
+
+    auto& info = EQSettings::bandInfo();
+    for (size_t i = 0; i < p.eqCoefficients.size(); ++i)
+    {
+        auto g = juce::jlimit (-12.0f, 12.0f, t.eq.bands[i]);
+        if (! t.eq.enabled || std::abs (g) < 0.25f) continue;
+        auto gain = juce::Decibels::decibelsToGain (g);
+        auto& b = info[i];
+        p.eqCoefficients[i] = pairOf (b.high >= 20000
+            ? Coefficients::makeHighShelf (rate, b.low, 0.707f, gain)
+            : Coefficients::makePeakFilter (rate, std::sqrt (b.low * b.high), qForOctaves (std::log2 (b.high / b.low)), gain));
+    }
+    if (t.gate.humHz == 50 || t.gate.humHz == 60)
+        for (size_t k = 0; k < p.humCoefficients.size(); ++k)
+            p.humCoefficients[k] = pairOf (Coefficients::makeNotch (rate, t.gate.humHz * (double) (k + 1), qForOctaves (0.08)));
+    if (t.gate.lowCut) p.lowCutCoefficients = pairOf (Coefficients::makeHighPass (rate, 80.0));
+
     juce::SpinLock::ScopedLockType l (lock);
-    pending.boostGain = t.boostGain();
-    pending.fader = audible ? t.volume : 0.0f;
-    pending.gate = t.gate;
-    pending.eq = t.eq;
-    pending.comp = t.comp;
-    pending.delay = t.delay;
-    pending.reverb = t.reverb;
-    pending.tempo = tempo;
-    pending.version = ++pendingVersion;
+    p.version = ++pendingVersion;
+    pending = std::move (p);   // the previous pending (and any coefficients swapped back into it) is freed here
 }
 
-void Strip::update (const Params& p)
+void Strip::update (Params& incoming)
 {
-    auto set = [] (Band& b, juce::dsp::IIR::Coefficients<float>::Ptr c, bool on)
-    {
-        b.on = on;
-        if (on) { b.l.coefficients = c; b.r.coefficients = new juce::dsp::IIR::Coefficients<float> (*c); }
-    };
-    if (! p.eq.enabled || current.version == 0 || p.eq.bands != current.eq.bands || p.eq.enabled != current.eq.enabled)
-    {
-        auto& info = EQSettings::bandInfo();
-        for (size_t i = 0; i < 9; ++i)
-        {
-            auto g = juce::jlimit (-12.0f, 12.0f, p.eq.bands[i]);
-            bool on = p.eq.enabled && std::abs (g) >= 0.25f;
-            if (! on) { eqBands[i].on = false; continue; }
-            auto gain = juce::Decibels::decibelsToGain (g);
-            auto& b = info[i];
-            if (b.high >= 20000)
-                set (eqBands[i], juce::dsp::IIR::Coefficients<float>::makeHighShelf (rate, b.low, 0.707f, gain), true);
-            else
-                set (eqBands[i], juce::dsp::IIR::Coefficients<float>::makePeakFilter (rate, std::sqrt (b.low * b.high),
-                                                                                     qForOctaves (std::log2 (b.high / b.low)), gain), true);
-        }
-    }
-    for (int k = 0; k < 3; ++k)
-    {
-        bool on = p.gate.humHz == 50 || p.gate.humHz == 60;
-        if (on && (p.gate.humHz != current.gate.humHz || ! hum[(size_t) k].on))
-            set (hum[(size_t) k], juce::dsp::IIR::Coefficients<float>::makeNotch (rate, p.gate.humHz * (k + 1), qForOctaves (0.08)), true);
-        else if (! on) hum[(size_t) k].on = false;
-    }
-    if (p.gate.lowCut && ! lowCut.on) set (lowCut, juce::dsp::IIR::Coefficients<float>::makeHighPass (rate, 80.0), true);
-    else if (! p.gate.lowCut) lowCut.on = false;
+    const bool first = current.version == 0;
+    std::swap (current, incoming);
+    auto& p = current;
+
+    for (size_t i = 0; i < eqBands.size(); ++i) install (eqBands[i], p.eqCoefficients[i]);
+    for (size_t k = 0; k < hum.size(); ++k) install (hum[k], p.humCoefficients[k]);
+    install (lowCut, p.lowCutCoefficients);
 
     compressor.setThreshold (p.comp.threshold);
     compressor.setRatio (1.0f + 20.0f / juce::jmax (0.5f, p.comp.headroom));
@@ -113,8 +118,7 @@ void Strip::update (const Params& p)
 
     boostSmooth.setTargetValue (p.boostGain);
     faderSmooth.setTargetValue (p.fader);
-    if (current.version == 0) { boostSmooth.setCurrentAndTargetValue (p.boostGain); faderSmooth.setCurrentAndTargetValue (p.fader); }
-    current = p;
+    if (first) { boostSmooth.setCurrentAndTargetValue (p.boostGain); faderSmooth.setCurrentAndTargetValue (p.fader); }
 }
 
 void Strip::process (juce::AudioBuffer<float>& buffer, int n)
@@ -122,7 +126,7 @@ void Strip::process (juce::AudioBuffer<float>& buffer, int n)
     if (pendingVersion.load() != appliedVersion)
     {
         juce::SpinLock::ScopedTryLockType l (lock);
-        if (l.isLocked()) { auto p = pending; appliedVersion = p.version; update (p); }
+        if (l.isLocked()) { appliedVersion = pending.version; update (pending); }
     }
     auto* L = buffer.getWritePointer (0);
     auto* R = buffer.getWritePointer (1);

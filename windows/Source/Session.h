@@ -30,6 +30,10 @@ public:
     const Project& project() const { return proj; }
     /// Changes the project as one edit (undoable; quick successive edits coalesce).
     void edit (const std::function<void (Project&)>& change, bool separateStep = false);
+    /// Changes one track as one edit.
+    void editTrack (const juce::String& id, const std::function<void (Track&)>& change, bool separateStep = false);
+    /// Flips a project flag (one undoable edit).
+    void toggle (bool Project::* flag);
     void undo();
     void redo();
     bool canUndo() const { return ! undoStack.empty() && ! engine.isRecording(); }
@@ -77,7 +81,7 @@ public:
     void setPosition (double t);
     double position() const { return engine.position(); }
     bool isPlaying() const { return engine.isPlaying(); }
-    void toggleLoop() { edit ([] (Project& p) { p.loopEnabled = ! p.loopEnabled; }); }
+    void toggleLoop() { toggle (&Project::loopEnabled); }
 
     // Recording
     void toggleRecord();
@@ -122,6 +126,7 @@ private:
     juce::uint32 lastEdit = 0;
     AudioMap audioMap;
     std::set<juce::String> loading;
+    int generation = 0;                        // bumped per opened project, so stale loads are dropped
     juce::ThreadPool loader { 2 };
 
     void publish();

@@ -14,6 +14,24 @@ juce::String safe (const juce::String& s)
     auto cleaned = s.replaceCharacters ("/:\\*?\"<>|", "---------");
     return cleaned.isEmpty() ? "Track" : cleaned;
 }
+
+/// Arming and monitoring are live state, not part of undo.
+void takeLiveState (Project& to, const Project& from)
+{
+    for (auto& t : to.tracks)
+    {
+        auto i = from.indexOf (t.id);
+        if (i < 0) continue;
+        t.armed = from.tracks[(size_t) i].armed;
+        t.monitor = from.tracks[(size_t) i].monitor;
+    }
+}
+
+bool sameApartFromLiveState (const Project& a, Project b)
+{
+    takeLiveState (b, a);
+    return a.toJSON() == b.toJSON();
+}
 } // namespace
 
 Session::Session (bool openDevices)
@@ -72,6 +90,7 @@ void Session::edit (const std::function<void (Project&)>& change, bool separateS
 {
     auto before = proj;
     change (proj);
+    if (sameApartFromLiveState (before, proj)) { publish(); return; }
     auto now = juce::Time::getMillisecondCounter();
     if (separateStep || undoStack.empty() || now - lastEdit > 600)
     {
@@ -83,11 +102,23 @@ void Session::edit (const std::function<void (Project&)>& change, bool separateS
     publish();
 }
 
+void Session::editTrack (const juce::String& id, const std::function<void (Track&)>& change, bool separateStep)
+{
+    edit ([&] (Project& p) { if (auto i = p.indexOf (id); i >= 0) change (p.tracks[(size_t) i]); }, separateStep);
+}
+
+void Session::toggle (bool Project::* flag)
+{
+    edit ([flag] (Project& p) { p.*flag = ! (p.*flag); });
+}
+
 void Session::undo()
 {
     if (! canUndo()) return;
     redoStack.push_back (proj);
+    auto live = proj;
     proj = undoStack.back();
+    takeLiveState (proj, live);
     undoStack.pop_back();
     lastEdit = 0;
     publish();
@@ -97,7 +128,9 @@ void Session::redo()
 {
     if (! canRedo()) return;
     undoStack.push_back (proj);
+    auto live = proj;
     proj = redoStack.back();
+    takeLiveState (proj, live);
     redoStack.pop_back();
     lastEdit = 0;
     publish();
@@ -137,6 +170,7 @@ void Session::newProject()
     savedJSON = proj.toJSON();
     undoStack.clear(); redoStack.clear();
     audioMap.clear();
+    loading.clear(); ++generation;
     selection = {};
     selectedTrack = {};
     engine.setPosition (0);
@@ -159,6 +193,7 @@ bool Session::open (const juce::File& projectFolder)
     savedJSON = proj.toJSON();
     undoStack.clear(); redoStack.clear();
     audioMap.clear();
+    loading.clear(); ++generation;
     selection = {};
     engine.setPosition (0);
     for (auto& t : proj.tracks) for (auto& c : t.clips) loadAudio (c.file);
@@ -171,13 +206,14 @@ void Session::loadAudio (const juce::String& file)
     if (audioMap.count (file) > 0 || loading.count (file) > 0 || folder == juce::File()) return;
     loading.insert (file);
     auto path = audioFolder().getChildFile (file);
-    juce::Component::SafePointer<juce::Component> none;
-    loader.addJob ([this, file, path]
+    loader.addJob ([this, file, path, gen = generation]
     {
         auto data = AudioData::load (path);
-        juce::MessageManager::callAsync ([this, file, data]
+        juce::MessageManager::callAsync ([this, file, data, gen]
         {
+            if (gen != generation) return;
             loading.erase (file);
+            if (data == nullptr) return;
             audioMap[file] = data;
             publish();
         });
@@ -202,16 +238,30 @@ bool Session::save()
 bool Session::saveAs (const juce::File& newFolder)
 {
     stop();
-    newFolder.getChildFile ("Audio").createDirectory();
-    if (folder != juce::File())
-        for (auto& t : proj.tracks)
-            for (auto& c : t.clips)
-                for (auto& name : { c.file, c.originalFile })
-                    if (name.isNotEmpty())
-                    {
-                        auto dest = newFolder.getChildFile ("Audio").getChildFile (name);
-                        if (! dest.existsAsFile()) audioFolder().getChildFile (name).copyFileTo (dest);
-                    }
+    if (folder != juce::File() && isUntitled)
+    {
+        if (newFolder != folder)
+        {
+            newFolder.deleteRecursively();
+            newFolder.getParentDirectory().createDirectory();
+            // A move can't cross drives on Windows; copy and remove instead.
+            if (! folder.moveFileTo (newFolder) && ! (folder.copyDirectoryTo (newFolder) && folder.deleteRecursively()))
+            { tell ("Couldn't move the project to " + newFolder.getFullPathName()); return false; }
+        }
+    }
+    else
+    {
+        newFolder.getChildFile ("Audio").createDirectory();
+        if (folder != juce::File())
+            for (auto& t : proj.tracks)
+                for (auto& c : t.clips)
+                    for (auto& name : { c.file, c.originalFile })
+                        if (name.isNotEmpty())
+                        {
+                            auto dest = newFolder.getChildFile ("Audio").getChildFile (name);
+                            if (! dest.existsAsFile()) audioFolder().getChildFile (name).copyFileTo (dest);
+                        }
+    }
     folder = newFolder;
     isUntitled = false;
     return save();
@@ -232,13 +282,9 @@ bool Session::convertTo48k (const juce::File& file, juce::String& error)
         interp.process (ratio, data->buffer.getReadPointer (c), out.getWritePointer (c), outLen);
     }
     auto temp = file.getSiblingFile (file.getFileNameWithoutExtension() + " 48k.tmp");
-    {
-        juce::WavAudioFormat wav;
-        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (temp.createOutputStream().release(), kRate, (unsigned) channels, 24, {}, 0));
-        if (w == nullptr) { error = "Can't write " + temp.getFullPathName(); return false; }
-        w->writeFromAudioSampleBuffer (out, 0, outLen);
-    }
-    return temp.moveFileTo (file);
+    if (! writeWav (temp, out, kRate)) { error = "Can't write " + temp.getFullPathName(); return false; }
+    if (! temp.moveFileTo (file)) { error = "Can't replace " + file.getFileName(); return false; }
+    return true;
 }
 
 void Session::importAudio (const juce::Array<juce::File>& files, const juce::String& trackId, double at)
@@ -250,7 +296,7 @@ void Session::importAudio (const juce::Array<juce::File>& files, const juce::Str
     {
         auto ti = p.indexOf (trackId);
         if (ti < 0) { Track t; t.name = "Track " + juce::String ((int) p.tracks.size() + 1); p.tracks.push_back (t); ti = (int) p.tracks.size() - 1; }
-        auto cursor = at;
+        bool first = true;
         for (auto& f : files)
         {
             auto data = AudioData::load (f);
@@ -258,21 +304,16 @@ void Session::importAudio (const juce::Array<juce::File>& files, const juce::Str
             auto name = f.getFileNameWithoutExtension() + ".wav";
             auto dest = audioFolder().getChildFile (name);
             for (int n = 2; dest.existsAsFile(); ++n) dest = audioFolder().getChildFile (f.getFileNameWithoutExtension() + " " + juce::String (n) + ".wav");
-            {
-                juce::WavAudioFormat wav;
-                std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (dest.createOutputStream().release(), data->rate,
-                                                                                  (unsigned) data->buffer.getNumChannels(), 24, {}, 0));
-                if (w == nullptr) { failed.add (f.getFileName()); continue; }
-                w->writeFromAudioSampleBuffer (data->buffer, 0, data->buffer.getNumSamples());
-            }
+            if (! writeWav (dest, data->buffer, data->rate)) { failed.add (f.getFileName()); continue; }
             juce::String error;
             if (! convertTo48k (dest, error)) { failed.add (f.getFileName()); continue; }
             auto length = data->buffer.getNumSamples() / data->rate;
             Clip c;
             c.file = dest.getFileName();
-            c.fileLength = length; c.start = cursor; c.duration = length;
-            p.tracks[(size_t) ti].clips.push_back (c);
-            cursor += length;
+            c.fileLength = length; c.start = at; c.duration = length;
+            if (first) p.tracks[(size_t) ti].clips.push_back (c);
+            else { Track t; t.name = f.getFileNameWithoutExtension(); t.clips.push_back (c); p.tracks.push_back (t); }
+            first = false;
             loadAudio (c.file);
         }
     }, true);
@@ -290,9 +331,7 @@ bool Session::exportMix (const juce::File& file)
     for (auto& t : proj.tracks)
         for (auto& c : t.clips)
             if (all.count (c.file) == 0) all[c.file] = AudioData::load (audioFolder().getChildFile (c.file));
-    file.deleteFile();
-    juce::WavAudioFormat wav;
-    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (file.createOutputStream().release(), kRate, 2, 24, {}, 0));
+    auto w = makeWavWriter (file, kRate, 2);
     if (w == nullptr) { tell ("Can't write " + file.getFullPathName()); return false; }
     bool reverb = false;
     for (auto& t : proj.tracks) reverb = reverb || (t.reverb.enabled && proj.isAudible (t));
@@ -347,10 +386,7 @@ void Session::splitAtPlayhead()
                 bool target = ! selection.valid() || c.id == selection.clip;
                 if (target && t > c.start + 0.01 && t < c.end() - 0.01)
                 {
-                    auto a = c, b = c;
-                    a.duration = t - c.start; a.fadeOut = 0; a.normalise();
-                    b.id = juce::Uuid().toDashedString().toUpperCase();
-                    b.offset = c.offset + (t - c.start); b.start = t; b.duration = c.end() - t; b.fadeIn = 0; b.normalise();
+                    auto [a, b] = c.split (t);
                     out.push_back (a); out.push_back (b);
                 }
                 else out.push_back (c);
@@ -463,14 +499,8 @@ void Session::carve (Track& t, double start, double end)
     for (auto& c : t.clips)
     {
         if (c.end() <= start || c.start >= end) { out.push_back (c); continue; }
-        if (c.start < start) { auto a = c; a.duration = start - c.start; a.fadeOut = 0; a.normalise(); out.push_back (a); }
-        if (c.end() > end)
-        {
-            auto b = c;
-            b.id = juce::Uuid().toDashedString().toUpperCase();
-            b.offset = c.offset + (end - c.start); b.start = end; b.duration = c.end() - end; b.fadeIn = 0; b.normalise();
-            out.push_back (b);
-        }
+        if (start - c.start >= 0.01) out.push_back (c.split (start).first);
+        if (c.end() - end >= 0.01) out.push_back (c.split (end).second);
     }
     t.clips = out;
 }
@@ -486,7 +516,8 @@ void Session::finishTakes (std::vector<Engine::TakeResult> results)
             juce::String error;
             if (! convertTo48k (r.file, error)) { problems.add (error); continue; }
             auto data = AudioData::load (r.file);
-            if (data == nullptr || data->buffer.getNumSamples() == 0) { problems.add (r.file.getFileName() + " is empty"); continue; }
+            if (data == nullptr) { problems.add ("Can't read " + r.file.getFileName()); continue; }
+            if (data->buffer.getNumSamples() == 0) { r.file.deleteFile(); continue; }
             auto length = data->buffer.getNumSamples() / kRate;
             Clip c;
             c.file = r.file.getFileName();
@@ -689,7 +720,7 @@ void Session::removeSilence (const ClipRef& ref, const SilenceSettings& s)
             if (r.getStart() > cursor) removedBefore.push_back ({ clip.start + cursor, r.getStart() - cursor });
             cursor = r.getEnd();
             auto piece = clip;
-            if (n > 0) piece.id = juce::Uuid().toDashedString().toUpperCase();
+            if (n > 0) piece.id = newId();
             piece.start = clip.start + r.getStart();
             piece.offset = clip.offset + r.getStart();
             piece.duration = r.getLength();
@@ -740,11 +771,16 @@ void Session::splitStems (const ClipRef& ref, Stems::Mode mode)
         {
             progress.store (-1);
             if (error.isNotEmpty()) { tell (error); return; }
+            if (proj.indexOf (ref.track) < 0)
+            {
+                for (auto& r : results) r.file.deleteFile();
+                tell ("The track was removed while splitting, so the stems were discarded.");
+                return;
+            }
             juce::StringArray names;
             edit ([&] (Project& p)
             {
                 auto t = p.indexOf (ref.track);
-                if (t < 0) return;
                 std::vector<Track> fresh;
                 for (auto& r : results)
                 {

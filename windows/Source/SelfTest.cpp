@@ -126,12 +126,7 @@ int runSelfTest (const juce::File& logFile)
     root.createDirectory();
     auto folder = root.getChildFile ("Test Project");
     s.saveAs (folder);
-    {
-        juce::WavAudioFormat wav;
-        auto f = s.audioFolder().getChildFile ("tone.wav");
-        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (f.createOutputStream().release(), kRate, 1, 24, {}, 0));
-        w->writeFromAudioSampleBuffer (audio["tone.wav"]->buffer, 0, audio["tone.wav"]->buffer.getNumSamples());
-    }
+    check (writeWav (s.audioFolder().getChildFile ("tone.wav"), audio["tone.wav"]->buffer, kRate), "write the test recording");
     s.edit ([] (Project& p) { Clip c; c.file = "tone.wav"; c.fileLength = 2; c.duration = 2; p.tracks[0].clips.push_back (c); }, true);
     auto id = s.project().tracks[0].id;
     s.selection = { id, s.project().tracks[0].clips[0].id };
@@ -240,7 +235,7 @@ int runSelfTest (const juce::File& logFile)
         Session cs (false);
         auto croot = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbra-cleanup-" + juce::String (juce::Random::getSystemRandom().nextInt()));
         cs.saveAs (croot.getChildFile ("P"));
-        writeWav (cs.audioFolder().getChildFile ("noisy.wav"), noisy, kRate, 24);
+        check (writeWav (cs.audioFolder().getChildFile ("noisy.wav"), noisy, kRate), "write the noisy recording");
         cs.edit ([] (Project& p) { Clip c; c.file = "noisy.wav"; c.fileLength = 4; c.duration = 4; p.tracks[0].clips.push_back (c); }, true);
         ClipRef ref { cs.project().tracks[0].id, cs.project().tracks[0].clips[0].id };
         auto wait = [&cs]
@@ -260,16 +255,15 @@ int runSelfTest (const juce::File& logFile)
 
         // Remove Silence through the session, and undo.
         cs.edit ([] (Project& p) { p.tracks[0].clips.clear(); }, true);
-        auto pd = std::make_shared<AudioData>(); pd->rate = kRate; pd->buffer.setSize (1, (int) (6 * kRate)); pd->buffer.clear(); pd->peaks = peaks;
         cs.edit ([&] (Project& p) { p.tracks[0].clips.push_back (phr); }, true);
-        // (peaks come from the loaded file; use a written file so the session reads them)
+        // The session reads peaks from a written file.
         juce::AudioBuffer<float> phrases (1, (int) (6 * kRate));
         for (int i = 0; i < phrases.getNumSamples(); ++i)
         {
             auto t = i / kRate;
             phrases.setSample (0, i, (t >= 0.7 && t < 2.1) || (t >= 2.4 && t < 3.4) ? 0.3f * (float) std::sin (2 * juce::MathConstants<double>::pi * 300 * t) : 0.00005f);
         }
-        writeWav (cs.audioFolder().getChildFile ("p.wav"), phrases, kRate, 24);
+        check (writeWav (cs.audioFolder().getChildFile ("p.wav"), phrases, kRate), "write the phrases recording");
         cs.loadAudio ("p.wav");
         for (int i = 0; i < 100 && cs.audio().count ("p.wav") == 0; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
         ClipRef pref { cs.project().tracks[0].id, cs.project().tracks[0].clips[0].id };
@@ -279,6 +273,13 @@ int runSelfTest (const juce::File& logFile)
                "Remove Silence trims the clip to its sound");
         cs.undo();
         check (cs.project().tracks[0].clips.size() == 1 && cs.project().tracks[0].clips[0].duration == 6, "undo brings the silence back");
+
+        auto requireTools = juce::SystemStats::getEnvironmentVariable ("TIMBRA_REQUIRE_AI_TOOLS", {}) == "1";
+        auto missing = [&] (const juce::String& what)
+        {
+            if (requireTools) check (false, what);
+            else log << "skip " << what << "\n";
+        };
 
         if (VoiceClean::tool() != juce::File())
         {
@@ -290,7 +291,7 @@ int runSelfTest (const juce::File& logFile)
             check (vd != nullptr && v->processing && v->processing->noise == "voiceClean" && vd->buffer.getNumSamples() == noisy.getNumSamples(),
                    "Clean Up Voice runs Voice Clean + Enhance and keeps the exact length");
         }
-        else log << "skip Voice Clean: deep-filter isn't next to Timbra\n";
+        else missing ("Voice Clean: deep-filter isn't next to Timbra");
 
         if (Stems::available())
         {
@@ -309,7 +310,7 @@ int runSelfTest (const juce::File& logFile)
             }
             check (ok, "Split Stems makes Vocals + Music tracks lined up with the clip, and mutes the original");
         }
-        else log << "skip Split Stems: the separator isn't next to Timbra\n";
+        else missing ("Split Stems: the separator isn't next to Timbra");
         croot.deleteRecursively();
     }
 

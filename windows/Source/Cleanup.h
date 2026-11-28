@@ -36,7 +36,15 @@ namespace VoiceClean
 juce::String renderProcessing (const juce::File& source, const juce::File& dest, const ClipProcessing& s,
                                std::optional<juce::Range<double>> noiseRange, const std::function<void (double)>& progress);
 
+/// A new WAV writer for `file` (replacing it), or null if it can't be created.
+std::unique_ptr<juce::AudioFormatWriter> makeWavWriter (const juce::File& file, double rate, int channels, int bits = 24);
 bool writeWav (const juce::File& file, const juce::AudioBuffer<float>& audio, double rate, int bits = 24);
+
+/// A helper program shipped next to Timbra (".exe" added on Windows), or none if it's missing.
+juce::File bundledTool (const juce::String& baseName);
+
+/// A copy of `in` with exactly `channels` x `frames`, zero-padded or cut.
+juce::AudioBuffer<float> exactLength (const juce::AudioBuffer<float>& in, int channels, int frames);
 
 struct SilenceSettings
 {
