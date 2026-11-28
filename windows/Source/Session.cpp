@@ -340,7 +340,7 @@ void Session::importAudio (const juce::Array<juce::File>& files, const juce::Str
         }
     }, true);
     if (! failed.isEmpty())
-        tell ("Couldn't import " + failed.joinIntoString (", ") + ". Timbra reads WAV, AIFF, FLAC, OGG and MP3.");
+        tell ("Couldn't import " + failed.joinIntoString (", ") + ". Timbra reads WAV, AIFF, FLAC, OGG, MP3" + (m4aSupported ? juce::String (" and M4A.") : juce::String (".")));
     save();
 }
 

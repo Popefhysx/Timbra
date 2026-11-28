@@ -1261,7 +1261,7 @@ void MainComponent::saveProjectAs()
 
 void MainComponent::importAudio()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Import audio", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
+    chooser = std::make_unique<juce::FileChooser> ("Import audio", juce::File(), juce::String ("*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg") + (m4aSupported ? ";*.m4a" : ""));
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
                           [this] (const juce::FileChooser& fc)
                           {

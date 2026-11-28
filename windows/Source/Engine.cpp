@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include "Cleanup.h"
+#include "MediaFoundation.h"
 
 namespace timbra
 {
@@ -10,8 +11,17 @@ std::shared_ptr<AudioData> AudioData::load (const juce::File& file)
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
-    if (reader == nullptr) return nullptr;
     auto data = std::make_shared<AudioData>();
+    if (reader == nullptr)
+    {
+       #if JUCE_WINDOWS
+        if (! decodeWithMediaFoundation (file, data->buffer, data->rate)) return nullptr;
+        data->computePeaks();
+        return data;
+       #else
+        return nullptr;
+       #endif
+    }
     auto channels = (int) juce::jmin (2u, reader->numChannels);
     data->rate = reader->sampleRate;
     data->buffer.setSize (channels, (int) reader->lengthInSamples);

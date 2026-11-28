@@ -585,19 +585,15 @@ int runSelfTest (const juce::File& logFile)
     {
         auto m4a = root.getChildFile ("Mix.m4a");
         check (s.exportMix (m4a) && m4a.getSize() > 1000, "export M4A");
-        juce::AudioFormatManager fm; fm.registerBasicFormats();
-        std::unique_ptr<juce::AudioFormatReader> a (fm.createReaderFor (m4a)), w (fm.createReaderFor (exportFile));
-        check (a != nullptr && w != nullptr && a->numChannels == 2, "the M4A decodes as stereo (" + juce::String (a != nullptr ? (int) a->numChannels : 0) + " channels)");
-        if (a != nullptr && w != nullptr)
+        auto a = AudioData::load (m4a), w = AudioData::load (exportFile);
+        auto channels = a != nullptr ? a->buffer.getNumChannels() : 0;
+        check (channels == 2 && w != nullptr, "the M4A decodes as stereo (" + juce::String (channels) + " channels)");
+        if (channels > 0 && w != nullptr)
         {
-            auto lengthDiff = (double) a->lengthInSamples / a->sampleRate - (double) w->lengthInSamples / w->sampleRate;
-            auto rmsOf = [] (juce::AudioFormatReader& r)
-            {
-                juce::AudioBuffer<float> b ((int) r.numChannels, (int) r.lengthInSamples);
-                r.read (&b, 0, b.getNumSamples(), 0, true, true);
-                return b.getRMSLevel (0, 0, b.getNumSamples());
-            };
-            auto levelDb = db (rmsOf (*a) / rmsOf (*w));
+            auto seconds = [] (const AudioData& d) { return d.buffer.getNumSamples() / d.rate; };
+            auto rms = [] (const AudioData& d) { return d.buffer.getRMSLevel (0, 0, d.buffer.getNumSamples()); };
+            auto lengthDiff = seconds (*a) - seconds (*w);
+            auto levelDb = db (rms (*a) / rms (*w));
             check (std::abs (lengthDiff) < 0.05, "the M4A is as long as the WAV (" + juce::String (lengthDiff * 1000, 1) + " ms difference)");
             check (std::abs (levelDb) < 1.0, "the M4A is as loud as the WAV (" + juce::String (levelDb, 2) + " dB)");
         }

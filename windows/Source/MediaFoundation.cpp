@@ -1,6 +1,4 @@
-// AAC-in-MPEG-4 (.m4a) export through Windows Media Foundation's sink writer. JUCE has no AAC
-// writer on Windows. Windows only; the other platforms build the WAV export alone.
-#include "Export.h"
+#include "MediaFoundation.h"
 
 #if JUCE_WINDOWS
 #include <windows.h>
@@ -17,27 +15,36 @@ namespace
 constexpr UINT32 aacBytesPerSecond = 24000;
 constexpr LONGLONG hundredNanosecondsPerSecond = 10'000'000;
 
+/// COM and Media Foundation for as long as it lives.
+struct MediaFoundationScope
+{
+    MediaFoundationScope()
+    {
+        comStarted = SUCCEEDED (CoInitializeEx (nullptr, COINIT_MULTITHREADED));    // fails harmlessly if the thread already has COM
+        ok = SUCCEEDED (MFStartup (MF_VERSION));
+    }
+    ~MediaFoundationScope()
+    {
+        if (ok) MFShutdown();
+        if (comStarted) CoUninitialize();
+    }
+    bool ok = false, comStarted = false;
+};
+
 /// Takes the mix as 16-bit PCM (what the Windows AAC encoder accepts) and encodes it as it goes.
 class M4aWriter : public juce::AudioFormatWriter
 {
 public:
-    M4aWriter (double rate, unsigned channels) : AudioFormatWriter (nullptr, "M4A file", rate, channels, 16)
-    {
-        comStarted = SUCCEEDED (CoInitializeEx (nullptr, COINIT_MULTITHREADED));    // fails harmlessly if the thread already has COM
-        mfStarted = SUCCEEDED (MFStartup (MF_VERSION));
-    }
+    M4aWriter (double rate, unsigned channels) : AudioFormatWriter (nullptr, "M4A file", rate, channels, 16) {}
 
     ~M4aWriter() override
     {
         if (sink != nullptr) sink->Finalize();     // writes the MP4 index; the file isn't playable without it
-        sink = nullptr;
-        if (mfStarted) MFShutdown();
-        if (comStarted) CoUninitialize();
     }
 
     bool open (const juce::File& file)
     {
-        if (! mfStarted) return false;
+        if (! mf.ok) return false;
         file.deleteFile();
         file.getParentDirectory().createDirectory();
         Microsoft::WRL::ComPtr<IMFAttributes> attributes;
@@ -79,9 +86,9 @@ public:
     }
 
 private:
-    Microsoft::WRL::ComPtr<IMFSinkWriter> sink;
+    MediaFoundationScope mf;
+    Microsoft::WRL::ComPtr<IMFSinkWriter> sink;     // declared after `mf`, so it's released before Media Foundation shuts down
     juce::int64 written = 0;
-    bool comStarted = false, mfStarted = false;
 
     Microsoft::WRL::ComPtr<IMFMediaType> mediaType (bool aac) const
     {
@@ -115,6 +122,49 @@ std::unique_ptr<juce::AudioFormatWriter> makeM4aWriter (const juce::File& file)
     auto writer = std::make_unique<M4aWriter> (kRate, 2);
     if (! writer->open (file)) return nullptr;
     return writer;
+}
+
+bool decodeWithMediaFoundation (const juce::File& file, juce::AudioBuffer<float>& out, double& rate)
+{
+    MediaFoundationScope mf;
+    Microsoft::WRL::ComPtr<IMFSourceReader> reader;
+    Microsoft::WRL::ComPtr<IMFMediaType> wanted, got;
+    constexpr auto audio = (DWORD) MF_SOURCE_READER_FIRST_AUDIO_STREAM;
+    if (! mf.ok
+        || FAILED (MFCreateSourceReaderFromURL (file.getFullPathName().toWideCharPointer(), nullptr, reader.ReleaseAndGetAddressOf()))
+        || FAILED (MFCreateMediaType (wanted.ReleaseAndGetAddressOf()))
+        || FAILED (wanted->SetGUID (MF_MT_MAJOR_TYPE, MFMediaType_Audio))
+        || FAILED (wanted->SetGUID (MF_MT_SUBTYPE, MFAudioFormat_Float))
+        || FAILED (reader->SetCurrentMediaType (audio, nullptr, wanted.Get()))
+        || FAILED (reader->GetCurrentMediaType (audio, got.ReleaseAndGetAddressOf())))
+        return false;
+    auto channels = (int) MFGetAttributeUINT32 (got.Get(), MF_MT_AUDIO_NUM_CHANNELS, 0);
+    rate = MFGetAttributeUINT32 (got.Get(), MF_MT_AUDIO_SAMPLES_PER_SECOND, 0);
+    if (channels <= 0 || rate <= 0) return false;
+
+    std::vector<float> interleaved;
+    for (;;)
+    {
+        DWORD flags = 0;
+        Microsoft::WRL::ComPtr<IMFSample> sample;
+        if (FAILED (reader->ReadSample (audio, 0, nullptr, &flags, nullptr, sample.ReleaseAndGetAddressOf()))) return false;
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+        Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+        BYTE* data = nullptr;
+        DWORD bytes = 0;
+        if (sample == nullptr || FAILED (sample->ConvertToContiguousBuffer (buffer.ReleaseAndGetAddressOf()))
+            || FAILED (buffer->Lock (&data, nullptr, &bytes)))
+            continue;
+        auto* floats = reinterpret_cast<const float*> (data);
+        interleaved.insert (interleaved.end(), floats, floats + bytes / sizeof (float));
+        buffer->Unlock();
+    }
+    auto frames = (int) (interleaved.size() / (size_t) channels);
+    out.setSize (juce::jmin (2, channels), frames);
+    for (int c = 0; c < out.getNumChannels(); ++c)
+        for (int i = 0; i < frames; ++i)
+            out.setSample (c, i, interleaved[(size_t) (i * channels + c)]);
+    return true;
 }
 } // namespace timbra
 #endif

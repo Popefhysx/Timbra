@@ -40,7 +40,7 @@ target_sources(Timbra PRIVATE
     Source/Shortcuts.cpp
     Source/Recovery.cpp
     Source/Export.cpp
-    Source/M4aWriter.cpp
+    Source/MediaFoundation.cpp
     Source/Cleanup.cpp
     Source/Stems.cpp
     Source/Dialogs.cpp
@@ -73,7 +73,7 @@ target_link_libraries(Timbra
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
 
-# M4A export uses Windows Media Foundation (Source/M4aWriter.cpp).
+# M4A export uses Windows Media Foundation (Source/MediaFoundation.cpp).
 if(WIN32)
     target_link_libraries(Timbra PRIVATE mfplat mfreadwrite mfuuid)
 endif()
