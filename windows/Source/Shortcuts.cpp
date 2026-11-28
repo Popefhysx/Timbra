@@ -139,6 +139,7 @@ void Shortcuts::save()
     }
     settings.setValue ("shortcuts", juce::JSON::toString (juce::var (object), true));
     settings.saveIfNeeded();
+    if (onChange) onChange();
 }
 
 // MARK: Session

@@ -56,6 +56,7 @@ Session::Session (bool openDevices) : settings (openSettings()), live (openDevic
     plugins->rate = [this] { auto r = engine.deviceRate(); return r > 0 ? r : kRate; };
     plugins->onProblem = [this] (const juce::String& message) { tell (message); };
     plugins->onChange = [this] { publish(); };
+    shortcuts.onChange = [this] { sendChangeMessage(); };
     engine.onSendError = [this] (const juce::String& message) { tell ("Also Send To stopped (" + message + ")."); };
 
     newProject();
@@ -136,9 +137,9 @@ void Session::undo()
 {
     if (! canUndo()) return;
     redoStack.push_back (proj);
-    auto live = proj;
+    auto before = proj;
     proj = undoStack.back();
-    takeLiveState (proj, live);
+    takeLiveState (proj, before);
     undoStack.pop_back();
     lastEdit = 0;
     publish();
@@ -148,9 +149,9 @@ void Session::redo()
 {
     if (! canRedo()) return;
     undoStack.push_back (proj);
-    auto live = proj;
+    auto before = proj;
     proj = redoStack.back();
-    takeLiveState (proj, live);
+    takeLiveState (proj, before);
     redoStack.pop_back();
     lastEdit = 0;
     publish();

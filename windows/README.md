@@ -34,8 +34,7 @@ click **More info**, then **Run anyway**.
 - Safe recording: it refuses to start without room for 2 minutes + 300 MB, warns under 30 minutes
   left, and stops a take cleanly (keeping it) below 150 MB. If Timbra is closed or crashes mid-take,
   the take is repaired and put back on its track at the next start.
-- ASIO drivers, when the build was given the Steinberg ASIO SDK (`-DTIMBRA_ASIO_SDK_DIR=...`; the
-  release workflow does this).
+- ASIO drivers (through the Steinberg ASIO headers that ship with JUCE).
 
 ## Still to port
 

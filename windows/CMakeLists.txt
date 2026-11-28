@@ -58,6 +58,7 @@ target_compile_definitions(Timbra PRIVATE
     JUCE_PLUGINHOST_AU=$<BOOL:${APPLE}>
     JUCE_WASAPI=1
     JUCE_DIRECTSOUND=1
+    JUCE_ASIO=1
     JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_MODAL_LOOPS_PERMITTED=1)
 
@@ -75,20 +76,6 @@ target_link_libraries(Timbra
 # M4A export uses Windows Media Foundation (Source/M4aWriter.cpp).
 if(WIN32)
     target_link_libraries(Timbra PRIVATE mfplat mfreadwrite mfuuid)
-endif()
-
-# ASIO: TIMBRA_ASIO_SDK_DIR points at the unzipped Steinberg ASIO SDK (GPLv3 option; the release
-# workflow downloads it). The folder holding iasiodrv.h is found wherever the SDK keeps it.
-set(TIMBRA_ASIO_SDK_DIR "" CACHE PATH "Steinberg ASIO SDK folder (empty = build without ASIO)")
-if(TIMBRA_ASIO_SDK_DIR)
-    file(GLOB_RECURSE TIMBRA_ASIO_HEADER "${TIMBRA_ASIO_SDK_DIR}/iasiodrv.h")
-    if(NOT TIMBRA_ASIO_HEADER)
-        message(FATAL_ERROR "iasiodrv.h not found under TIMBRA_ASIO_SDK_DIR=${TIMBRA_ASIO_SDK_DIR}")
-    endif()
-    list(GET TIMBRA_ASIO_HEADER 0 TIMBRA_ASIO_HEADER)
-    get_filename_component(TIMBRA_ASIO_INCLUDE "${TIMBRA_ASIO_HEADER}" DIRECTORY)
-    target_compile_definitions(Timbra PRIVATE JUCE_ASIO=1)
-    target_include_directories(Timbra PRIVATE "${TIMBRA_ASIO_INCLUDE}")
 endif()
 
 # Split Stems: the recorder-stems tool (Tools/stems/recorder_stems.cpp on demucs.cpp + Eigen),

@@ -44,6 +44,7 @@ public:
     /// Assigns `key` (nullopt removes it). An action that already had the key loses it and is returned.
     std::optional<ShortcutAction> set (std::optional<KeyCombo> key, ShortcutAction);
     void resetAll();
+    std::function<void()> onChange;
 
 private:
     juce::PropertiesFile& settings;

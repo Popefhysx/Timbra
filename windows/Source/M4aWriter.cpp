@@ -3,6 +3,7 @@
 #include "Export.h"
 
 #if JUCE_WINDOWS
+#include <windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>

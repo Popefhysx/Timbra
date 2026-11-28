@@ -76,12 +76,11 @@ Technologies GmbH), which the Windows version uses to host VST3 plugins on the m
 VST is a trademark of Steinberg Media Technologies GmbH.
 
 
-## ASIO SDK (Windows version)
+## ASIO (Windows version)
 
-The Windows version can talk to ASIO audio drivers through Steinberg's ASIO SDK 2.3.4
-(https://www.steinberg.net/developers/). The release workflow downloads the SDK from Steinberg and
-checks it against a pinned SHA-256; it is not redistributed in this repository. The SDK is
-dual-licensed, and Timbra uses it under the GNU General Public License v3 option, which is
+The Windows version talks to ASIO audio drivers through the Steinberg ASIO SDK headers that ship
+with JUCE (`juce_audio_devices/native/asio`, (c) 2025 Steinberg Media Technologies GmbH). They are
+dual-licensed, and Timbra uses them under the GNU General Public License v3 option, which is
 compatible with Timbra's AGPLv3.
 
 ASIO is a trademark of Steinberg Media Technologies GmbH.
