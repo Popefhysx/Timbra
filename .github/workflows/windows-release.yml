@@ -69,12 +69,10 @@ jobs:
 
       # Steinberg ASIO SDK (GPLv3 option, compatible with Timbra's AGPLv3), so ASIO drivers show up in
       # Audio Device. Downloaded from Steinberg and checked against a pinned SHA-256.
-      # TODO(integrator): the pin below is a placeholder. The first run fails and prints the real
-      # SHA-256 of the zip; paste it into ASIO_SDK_SHA256 (verify it against steinberg.net/developers).
       - name: Fetch ASIO SDK
         shell: pwsh
         env:
-          ASIO_SDK_SHA256: "TODO"
+          ASIO_SDK_SHA256: "D5EBF0C20DD2C5F43771FD0C1418F4B361BF52434EE670097CFA6B3A335E2ECA"
         run: |
           New-Item -ItemType Directory -Force deps | Out-Null
           $zip = "deps/asio-sdk.zip"
@@ -83,7 +81,6 @@ jobs:
           }
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
           Write-Host "ASIO SDK SHA-256: $hash"
-          if ($env:ASIO_SDK_SHA256 -eq "TODO") { throw "ASIO_SDK_SHA256 is not pinned yet. Pin this value: $hash" }
           if ($hash -ne $env:ASIO_SDK_SHA256) { Remove-Item $zip; throw "ASIO SDK checksum mismatch: $hash" }
           Remove-Item -Recurse -Force deps/asio-sdk -ErrorAction SilentlyContinue
           Expand-Archive $zip deps/asio-sdk
