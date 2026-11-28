@@ -28,10 +28,10 @@ Send To, M4A export, ASIO, keyboard-shortcut editor, crash recovery of an interr
 
 ## Build
 
-Needs Visual Studio 2022 (Desktop development with C++) and CMake 3.22+.
+Needs Visual Studio 2022 or newer (Desktop development with C++) and CMake 3.22+.
 
 ```bat
-cmake -S windows -B windows\build -G "Visual Studio 17 2022" -A x64
+cmake -S windows -B windows\build -A x64
 cmake --build windows\build --config Release
 windows\build\Timbra_artefacts\Release\Timbra.exe
 ```

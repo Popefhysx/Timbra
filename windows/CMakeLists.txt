@@ -1,5 +1,5 @@
 # Timbra for Windows (also builds on macOS for development).
-#   cmake -B build -G "Visual Studio 17 2022"        (Windows)
+#   cmake -B build -A x64                           (Windows, newest Visual Studio)
 #   cmake -B build -DTIMBRA_JUCE_DIR=/path/to/JUCE   (use a local JUCE checkout)
 #   cmake --build build --config Release
 cmake_minimum_required(VERSION 3.22)
