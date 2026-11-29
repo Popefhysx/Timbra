@@ -230,6 +230,87 @@ private:
     Pill* go = nullptr;
 };
 
+/// Every shortcut with its key, and buttons to change, clear or reset it (as on the Mac).
+class ShortcutsEditor : public Form
+{
+public:
+    explicit ShortcutsEditor (MainComponent& m) : Form (m)
+    {
+        setSize (580, 10);
+        setWantsKeyboardFocus (true);
+        label ("Keyboard Shortcuts", 16, true, 24);
+        label ("Click a key to change it, then press the new key (with Shift or Alt if you like). Esc cancels. "
+               "They work anywhere in the main window except while you're typing a name.", 11, false, 32);
+        for (auto a : Shortcuts::all()) addRow (a);
+        note = label ({}, 11, false, 32);
+        note->setColour (juce::Label::textColourId, main.pal().record);
+        addPill (new Pill ("Restore Defaults", [this] { capturing.reset(); message = {}; main.session.shortcuts.resetAll(); refresh(); }), { 18, y, 140, 32 });
+        addPill (new Pill ("Done", [this] { close(); }), { getWidth() - 118, y, 100, 32 })->fill = main.pal().accent;
+        y += 48;
+        setSize (getWidth(), y);
+        changed();
+    }
+
+    bool keyPressed (const juce::KeyPress& k) override
+    {
+        if (! capturing) return false;
+        auto target = *capturing;
+        auto& keys = main.session.shortcuts;
+        if (k == juce::KeyPress::escapeKey) capturing.reset();
+        else if (auto combo = KeyCombo::from (k); combo.mods & KeyCombo::ctrl) message = "Ctrl combinations are reserved for the menus. Try another key.";
+        else
+        {
+            capturing.reset();
+            auto lost = keys.set (combo, target);
+            message = lost ? "That key was used by \"" + Shortcuts::title (*lost) + "\", so it moved to \"" + Shortcuts::title (target)
+                               + "\". \"" + Shortcuts::title (*lost) + "\" has no key now."
+                           : juce::String();
+        }
+        refresh();
+        return true;
+    }
+
+    void changed() override
+    {
+        auto& keys = main.session.shortcuts;
+        for (auto a : Shortcuts::all())
+        {
+            auto k = keys.key (a);
+            auto& row = rows[(size_t) a];
+            row.key->setButtonText (capturing == a ? "Press a key..." : k ? k->display() : juce::String ("None"));
+            row.clear->setEnabled (k.has_value());
+            row.reset->setEnabled (! (k == Shortcuts::defaultKey (a)));
+        }
+        if (note != nullptr) note->setText (message, juce::dontSendNotification);
+    }
+
+private:
+    struct Row { Pill *key = nullptr, *clear = nullptr, *reset = nullptr; };
+    std::array<Row, Shortcuts::count> rows;
+    std::optional<ShortcutAction> capturing;
+    juce::String message;
+    juce::Label* note = nullptr;
+
+    void addRow (ShortcutAction a)
+    {
+        auto top = y;
+        auto textWidth = getWidth() - 36 - 220;
+        auto detail = Shortcuts::detail (a);
+        label (Shortcuts::title (a), 12, true, 18)->setSize (textWidth, 18);
+        if (detail.isNotEmpty()) label (detail, 10, false, 26)->setSize (textWidth, 26);
+        y = top + (detail.isEmpty() ? 34 : 52);
+
+        auto x = getWidth() - 18 - 210;
+        auto change = [this, a] { capturing = capturing == a ? std::nullopt : std::optional<ShortcutAction> (a); message = {}; grabKeyboardFocus(); refresh(); };
+        auto assign = [this, a] (std::optional<KeyCombo> key) { main.session.shortcuts.set (key, a); message = {}; refresh(); };
+        auto& row = rows[(size_t) a];
+        row.key = addPill (new Pill ({}, change, [this, a] { return capturing == a; }), { x, top, 110, 28 });
+        row.key->filledWhenOn = true;
+        row.clear = addPill (new Pill ("Clear", [assign] { assign (std::nullopt); }), { x + 114, top, 44, 28 });
+        row.reset = addPill (new Pill ("Reset", [assign, a] { assign (Shortcuts::defaultKey (a)); }), { x + 162, top, 48, 28 });
+    }
+};
+
 } // namespace
 
 void launchDialog (MainComponent& main, juce::Component* content, const juce::String& title)
@@ -247,6 +328,7 @@ void launchDialog (MainComponent& main, juce::Component* content, const juce::St
 
 void showCustomCleanUp (MainComponent& main, const ClipRef& ref) { launchDialog (main, new CustomCleanUp (main, ref), "Custom Clean Up"); }
 void showSilenceOptions (MainComponent& main, const ClipRef& ref) { launchDialog (main, new SilenceOptions (main, ref), "Remove Silence"); }
+void showShortcuts (MainComponent& main) { launchDialog (main, new ShortcutsEditor (main), "Keyboard Shortcuts"); }
 
 void addClipActions (juce::PopupMenu& m, MainComponent& main, const ClipRef& ref)
 {

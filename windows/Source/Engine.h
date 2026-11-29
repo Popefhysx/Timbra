@@ -4,6 +4,8 @@
 // never sees a half-edited project (docs/WINDOWS-PORTING.md §9: never re-route while audio runs).
 #pragma once
 #include "Strip.h"
+#include "Plugins.h"
+#include "SendOutput.h"
 #include <map>
 
 namespace timbra
@@ -29,8 +31,17 @@ public:
     juce::AudioDeviceManager devices;
     juce::String openDevices (const juce::XmlElement* saved);
 
-    /// Message thread: the project and audio to play from now on.
-    void publish (const Project& project, const AudioMap& audio);
+    /// Message thread: the project, audio and master plugins to play from now on.
+    void publish (const Project& project, const AudioMap& audio, std::shared_ptr<const PluginChain> master = {});
+
+    // Also Send To: a second output device that gets a copy of the master output.
+    SendRing sendRing;
+    /// Output devices of the current device type, without the main one.
+    juce::StringArray outputDeviceNames() const;
+    /// Opens the send device (empty name = off); returns an error message, or empty.
+    juce::String openSend (const juce::String& name);
+    const juce::String& sendDeviceName() const { return sendOutput.deviceName(); }
+    std::function<void (const juce::String&)> onSendError;
 
     // Transport
     void play (double from);
@@ -59,9 +70,13 @@ public:
     double deviceRate() const;
     double latencySeconds() const;
 
-    /// Offline render of the mix at 48 kHz (export, tests). `sink` gets stereo blocks.
+    /// Offline render of the mix at 48 kHz (export, tests). `sink` gets stereo blocks. With a plugin
+    /// chain the render is delayed by the chain's latency and that much is dropped from the start.
     static void render (const Project& project, const AudioMap& audio, double start, double end,
-                        const std::function<void (const juce::AudioBuffer<float>&, int)>& sink);
+                        const std::function<void (const juce::AudioBuffer<float>&, int)>& sink,
+                        const PluginChain* master = nullptr);
+    /// Where an export ends: the project plus the longer of the reverb tail and the plugins' tail.
+    static double exportLength (const Project& project, const PluginChain* master);
 
     // juce::AudioIODeviceCallback
     void audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
@@ -75,6 +90,7 @@ private:
         Project project;
         AudioMap audio;
         std::vector<std::shared_ptr<Strip>> strips;   // same order as project.tracks
+        std::shared_ptr<const PluginChain> master;
     };
     std::shared_ptr<const Snapshot> snapshot;
     std::shared_ptr<const Snapshot> retired;   // message thread: the audio thread never drops the last reference
@@ -99,6 +115,7 @@ private:
     juce::TimeSliceThread diskThread { "Timbra disk writer" };
     juce::AudioBuffer<float> scratch, mix;
 
+    SendOutput sendOutput { sendRing };
     std::array<std::atomic<float>, 8> inLevel {};
     std::atomic<float> masterL { 0 }, masterR { 0 };
 

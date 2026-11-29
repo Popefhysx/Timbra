@@ -3,6 +3,7 @@
 // Writes "ok"/"FAIL" lines and ends with "RESULT: PASS" or the failure count.
 #include "Session.h"
 #include "Cleanup.h"
+#include <tuple>
 
 namespace timbra
 {
@@ -42,6 +43,114 @@ Level measure (const Project& p, const AudioMap& audio, double a, double b)
 }
 
 double db (double ratio) { return 20 * std::log10 (juce::jmax (1e-9, ratio)); }
+
+/// A stand-in master plugin: delays by its latency, then gain and offset, and reports a tail.
+class TestPlugin : public juce::AudioProcessor
+{
+public:
+    TestPlugin (float gainIn, float offsetIn, int latency, double tail)
+        : AudioProcessor (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo())),
+          gain (gainIn), offset (offsetIn), tailSeconds (tail)
+    {
+        setLatencySamples (latency);
+    }
+    void prepareToPlay (double, int) override { for (auto& l : line) l.assign ((size_t) getLatencySamples(), 0.0f); pos = 0; }
+    void releaseResources() override {}
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    {
+        for (int i = 0; i < b.getNumSamples(); ++i, ++pos)
+            for (int c = 0; c < b.getNumChannels(); ++c)
+            {
+                auto& x = b.getWritePointer (c)[i];
+                if (! line[(size_t) c].empty()) std::swap (x, line[(size_t) c][pos % line[(size_t) c].size()]);
+                x = x * gain + offset;
+            }
+    }
+    const juce::String getName() const override { return "Test"; }
+    double getTailLengthSeconds() const override { return tailSeconds; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override {}
+    void setStateInformation (const void*, int) override {}
+
+private:
+    float gain, offset;
+    double tailSeconds;
+    std::array<std::vector<float>, 2> line;
+    size_t pos = 0;
+};
+
+PluginChain::Item plugin (float gain, float offset = 0, int latency = 0, double tail = 0, bool bypass = false)
+{
+    return { "p", std::make_shared<TestPlugin> (gain, offset, latency, tail), bypass };
+}
+
+/// Feeds 1.0 through the chain and returns what comes out.
+float throughChain (std::vector<PluginChain::Item> items)
+{
+    PluginChain chain (std::move (items));
+    chain.prepare (kRate, 64);
+    juce::AudioBuffer<float> b (2, 8);
+    for (int c = 0; c < 2; ++c) juce::FloatVectorOperations::fill (b.getWritePointer (c), 1.0f, 8);
+    chain.process (b, 8);
+    return b.getSample (0, 7);
+}
+
+/// The left channel of an offline render up to `end`, through `chain`.
+std::vector<float> renderLeft (const Project& p, const AudioMap& audio, double end, const PluginChain* chain)
+{
+    std::vector<float> out;
+    Engine::render (p, audio, 0, end, [&] (const juce::AudioBuffer<float>& b, int n) { out.insert (out.end(), b.getReadPointer (0), b.getReadPointer (0) + n); }, chain);
+    return out;
+}
+
+/// Plays a 440 Hz sine through the send ring, written on one clock and read on another. Returns the
+/// ring's dropouts, the steady-state RMS and the largest jump between neighbouring output samples.
+struct RingRun { int dropouts; double rms, maxStep; };
+RingRun runRing (double sourceRate, double outRate, int writeBlock, int readBlock)
+{
+    SendRing ring;
+    ring.sourceRate = sourceRate;
+    ring.active = true;
+    constexpr double seconds = 8, settle = 1;
+    juce::AudioBuffer<float> in (2, writeBlock), out (2, readBlock);
+    float* outs[2] { out.getWritePointer (0), out.getWritePointer (1) };
+    double tw = 0, tr = 0, sum = 0, maxStep = 0;
+    long long written = 0, counted = 0;
+    float last = 0;
+    while (tr < seconds)
+    {
+        if (tw <= tr)
+        {
+            for (int i = 0; i < writeBlock; ++i)
+                for (int c = 0; c < 2; ++c)
+                    in.setSample (c, i, 0.5f * (float) std::sin (2 * juce::MathConstants<double>::pi * 440 * (double) (written + i) / sourceRate));
+            ring.write (in, writeBlock);
+            written += writeBlock;
+            tw += writeBlock / sourceRate;
+            continue;
+        }
+        ring.read (outs, 2, readBlock, outRate);
+        if (tr >= settle)
+            for (int i = 0; i < readBlock; ++i)
+            {
+                auto v = outs[0][i];
+                sum += v * v; ++counted;
+                maxStep = juce::jmax (maxStep, (double) std::abs (v - last));
+                last = v;
+            }
+        else last = outs[0][readBlock - 1];
+        tr += readBlock / outRate;
+    }
+    return { ring.underruns(), std::sqrt (sum / (double) counted), maxStep };
+}
 } // namespace
 
 int runSelfTest (const juce::File& logFile)
@@ -119,6 +228,68 @@ int runSelfTest (const juce::File& logFile)
       check (before.peakL < 1e-5f && after.peakL > 0.3f, "a moved clip plays from its new place"); }
     { auto p = base ("tone.wav"); p.tracks[0].clips[0].duration = 1;
       auto l = measure (p, audio, 1.1, 1.8); check (l.peakL < 1e-5f, "a trimmed clip stops at its end"); }
+
+    // Master plugins: the chain, export and project.json
+    check (std::abs (throughChain ({ plugin (0.5f), plugin (1, 0.1f) }) - 0.6f) < 1e-6f
+           && std::abs (throughChain ({ plugin (1, 0.1f), plugin (0.5f) }) - 0.55f) < 1e-6f, "master plugins run in chain order");
+    check (throughChain ({ plugin (0.5f, 0, 0, 0, true), plugin (1, 0.1f) }) == 1.1f, "a bypassed plugin is skipped");
+    {
+        auto p = base ("tone.wav");
+        auto plain = renderLeft (p, audio, 1.0, nullptr);
+        PluginChain latent ({ plugin (1, 0, 5000, 0) });
+        latent.prepare (kRate, 4096);
+        auto aligned = renderLeft (p, audio, 1.0, &latent);
+        PluginChain skipped ({ plugin (1, 0, 5000, 0, true) });
+        skipped.prepare (kRate, 4096);
+        check (latent.latencySamples() == 5000 && skipped.latencySamples() == 0 && aligned == plain && renderLeft (p, audio, 1.0, &skipped) == plain,
+               "a plugin's latency is compensated: the export lines up with the input sample for sample");
+        PluginChain echo ({ plugin (1, 0, 0, 2.0), plugin (1, 0, 0, 60.0) });
+        auto reverbProject = p; reverbProject.tracks[0].reverb.enabled = true;
+        check (std::abs (Engine::exportLength (p, &echo) - (p.duration() + PluginChain::maxTail)) < 1e-9
+               && std::abs (Engine::exportLength (p, nullptr) - (p.duration() + 0.05)) < 1e-9
+               && std::abs (Engine::exportLength (reverbProject, nullptr) - (p.duration() + 3.0)) < 1e-9,
+               "the export adds the plugins' tail (up to " + juce::String (PluginChain::maxTail, 0) + " s) or the reverb tail, whichever is longer");
+    }
+    {
+        std::vector<PluginEntry> list (4);
+        list[0].name = "Compressor"; list[1].name = "Off"; list[1].bypass = true;
+        list[2].name = "SonoBus"; list[3].name = "Link"; list[3].maker = "Sonosaurus";
+        auto kept = PluginEntry::exportable (list);
+        check (kept.size() == 1 && kept[0].name == "Compressor", "exports skip bypassed and live-only plugins (SonoBus)");
+    }
+    {
+        juce::String parseError;
+        auto macEntry = juce::String (R"({"id":"A","name":"SonoBus","maker":"Sonosaurus","type":1635083896,"subtype":0,"manufacturer":0,"bypass":false,"state":"AAEC","extraMac":7})");
+        auto vstEntry = juce::String (R"({"id":"B","name":"Comp","maker":"Acme","type":0,"subtype":0,"manufacturer":0,"bypass":true,"format":"VST3","identifier":"VST3-Comp-1-2","state":"AAEC","note":"kept"})");
+        auto project = Project::fromJSON ("{\"version\":1,\"masterPluginsValue\":[" + macEntry + "," + vstEntry + "],\"tracks\":[]}", parseError);
+        auto hosted = PluginEntry::hosted (project.masterPlugins);
+        check (hosted.size() == 1 && hosted[0].name == "Comp" && hosted[0].bypass && hosted[0].identifier == "VST3-Comp-1-2", "a VST3 entry is read from project.json and Mac entries are left out");
+        hosted[0].bypass = false;
+        hosted.push_back (PluginEntry::make ({}));
+        hosted.back().format = "VST3";
+        project.masterPlugins = PluginEntry::replaceHosted (project.masterPlugins, hosted);
+        auto saved = Project::fromJSON (project.toJSON(), parseError).masterPlugins;
+        auto macKept = juce::JSON::toString (saved[0]) == juce::JSON::toString (juce::JSON::parse (macEntry));
+        auto vst = saved[1];
+        check (saved.size() == 3 && macKept && vst.getProperty ("note", {}) == "kept" && (int) vst.getProperty ("type", 1) == 0 && ! (bool) vst.getProperty ("bypass", true)
+               && vst.getProperty ("format", {}) == "VST3" && vst.getProperty ("state", {}) == "AAEC" && saved[2].getProperty ("id", {}).toString().isNotEmpty(),
+               "plugin edits keep the Mac's Audio Unit entries unchanged and every VST3 field, with zero FourCCs the Mac decodes");
+        const juce::uint8 bytes[] { 0, 1, 2, 0xfb, 0xff };
+        juce::MemoryBlock block (bytes, sizeof (bytes));
+        check (PluginEntry::encodeState (block) == "AAEC+/8=" && PluginEntry::decodeState ("AAEC+/8=") == block,
+               "plugin settings are saved as standard base64, which the Mac reads");
+    }
+
+    // Also Send To: the ring across clocks (drift, 44.1 kHz and 48 kHz) and block sizes
+    for (auto [src, dst, wb, rb] : { std::tuple<double, double, int, int> { 48000, 48010, 256, 480 }, { 48000, 47990, 1024, 256 },
+                                     { 48000, 44100, 512, 441 }, { 44100, 48000, 256, 128 } })
+    {
+        auto r = runRing (src, dst, wb, rb);
+        auto step = 0.5 * 2 * juce::MathConstants<double>::pi * 440 / juce::jmin (src, dst);
+        check (r.dropouts == 0 && std::abs (r.rms - 0.5 / std::sqrt (2.0)) < 0.005 && r.maxStep < step * 1.2,
+               "the send ring plays a continuous signal at the same level, " + juce::String (src, 0) + " to " + juce::String (dst, 0) + " Hz (rms "
+               + juce::String (r.rms, 4) + ", " + juce::String (r.dropouts) + " dropouts)");
+    }
 
     // Edits, undo, files
     Session s (false);
@@ -313,6 +484,121 @@ int runSelfTest (const juce::File& logFile)
         else missing ("Split Stems: the separator isn't next to Timbra");
         croot.deleteRecursively();
     }
+
+    // Keyboard shortcuts: defaults, conflicts and persistence (§ Shortcuts.swift).
+    {
+        auto settingsFile = root.getChildFile ("shortcuts.settings");
+        auto openSettings = [&] { return std::make_unique<juce::PropertiesFile> (settingsFile, juce::PropertiesFile::Options()); };
+        auto props = openSettings();
+        Shortcuts keys (*props);
+        using A = ShortcutAction;
+        auto press = [] (int code, bool shift = false) { return juce::KeyPress (code, shift ? juce::ModifierKeys (juce::ModifierKeys::shiftModifier) : juce::ModifierKeys(), 0); };
+        check (keys.actionFor (press (juce::KeyPress::spaceKey)) == A::playPause && keys.actionFor (press ('r')) == A::record
+               && keys.actionFor (press (juce::KeyPress::returnKey)) == A::returnToStart && keys.actionFor (press (juce::KeyPress::returnKey, true)) == A::goToEnd
+               && keys.actionFor (press (juce::KeyPress::leftKey)) == A::back && keys.actionFor (press (juce::KeyPress::rightKey)) == A::forward
+               && keys.actionFor (press ('L')) == A::loop && keys.actionFor (press ('K')) == A::metronome && keys.actionFor (press ('G')) == A::snap
+               && keys.actionFor (press ('S')) == A::split && keys.actionFor (press (juce::KeyPress::backspaceKey)) == A::deleteClip
+               && keys.actionFor (press ('I')) == A::listen && keys.actionFor (press ('I', true)) == A::inputOnOff
+               && ! keys.actionFor (press ('Q')) && Shortcuts::all().size() == 13,
+               "the 13 shortcuts start on the Mac's keys");
+        check (Shortcuts::repeats (A::back) && Shortcuts::repeats (A::forward) && ! Shortcuts::repeats (A::record), "only the arrows repeat while held");
+        auto displaced = keys.set (KeyCombo::from (press ('R')), A::loop);
+        check (displaced == A::record && ! keys.key (A::record) && keys.actionFor (press ('R')) == A::loop && ! keys.actionFor (press ('L')),
+               "a key taken from another action leaves that action unbound");
+        keys.set (std::nullopt, A::snap);
+        keys.set (KeyCombo { 'Z', KeyCombo::alt }, A::split);
+        props = nullptr;
+        auto reloadedProps = openSettings();
+        Shortcuts reloaded (*reloadedProps);
+        check (reloaded.key (A::loop) == KeyCombo::from (press ('R')) && ! reloaded.key (A::record) && ! reloaded.key (A::snap)
+               && reloaded.key (A::split) == KeyCombo { 'Z', KeyCombo::alt } && reloaded.key (A::playPause) == Shortcuts::defaultKey (A::playPause),
+               "shortcut changes survive a restart");
+        reloaded.resetAll();
+        check (reloaded.key (A::record) == Shortcuts::defaultKey (A::record) && reloaded.key (A::snap) == Shortcuts::defaultKey (A::snap),
+               "Restore Defaults brings every key back");
+    }
+
+    // Disk limits (§6)
+    {
+        using namespace DiskLimits;
+        auto room = [] (double minutes, int channels) { return reserve + (juce::int64) (minutes * 60 * bytesPerSecond (channels)); };
+        check (! canStart (room (1.9, 2), 2) && canStart (room (2.0, 2), 2) && ! canStart (reserve, 1), "recording needs 2 minutes + 300 MB free");
+        check (shouldWarn (room (29, 1), 1) && ! shouldWarn (room (31, 1), 1), "a warning shows under 30 minutes");
+        check (mustStop (stopBelow - 1) && ! mustStop (stopBelow), "a take stops cleanly below 150 MB");
+    }
+
+    // Crash recovery (§6): WAV header repair, and putting an interrupted take back.
+    {
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        auto framesOf = [&] (const juce::File& f)
+        {
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+            return r != nullptr ? (juce::int64) r->lengthInSamples : (juce::int64) 0;
+        };
+        /// What a writer that died leaves: sizes never filled in, and the last frame cut short.
+        auto crash = [] (const juce::File& f, juce::int64 keepFrames)
+        {
+            juce::MemoryBlock bytes;
+            f.loadFileAsData (bytes);
+            auto* p = static_cast<juce::uint8*> (bytes.getData());
+            size_t data = 0;
+            while (std::memcmp (p + data, "data", 4) != 0) ++data;
+            std::memset (p + 4, 0, 4);
+            std::memset (p + data + 4, 0, 4);
+            bytes.setSize (data + 8 + (size_t) keepFrames * 3 + 2);
+            f.replaceWithData (bytes.getData(), bytes.getSize());
+        };
+        auto folderOfCrash = root.getChildFile ("Crashed");
+        folderOfCrash.getChildFile ("Audio").createDirectory();
+        auto lost = folderOfCrash.getChildFile ("Audio").getChildFile ("lost take.wav");
+        auto frames = (juce::int64) kRate;
+        check (writeWav (lost, audio["tone.wav"]->buffer, kRate), "write a take to break");
+        crash (lost, frames);
+        check (framesOf (lost) == 0, "a take whose writer died is unreadable");
+        check (Recovery::repairWav (lost) && framesOf (lost) == frames, "repairing the header makes it readable at the right length");
+
+        auto zeroed = root.getChildFile ("zeroed.wav");
+        writeWav (zeroed, audio["tone.wav"]->buffer, kRate);
+        auto whole = framesOf (zeroed);
+        crash (zeroed, whole);
+        check (Recovery::repairWav (zeroed) && framesOf (zeroed) == whole, "a WAV with zeroed sizes is repaired to its full length");
+        check (! Recovery::repairWav (root.getChildFile ("project-nothing.wav")), "a missing file isn't repaired");
+
+        // A marker as the Mac app writes it.
+        Session recovered (false);
+        recovered.saveAs (folderOfCrash);
+        auto trackId = recovered.project().tracks[0].id;
+        folderOfCrash.getChildFile ("recording-in-progress.json")
+            .replaceWithText ("{\"takes\":[{\"trackID\":\"" + trackId + "\",\"file\":\"lost take.wav\",\"start\":5}]}");
+        check (recovered.recoverTakes (folderOfCrash) == 1, "recovery finds the interrupted take");
+        auto& clips = recovered.project().tracks[0].clips;
+        check (clips.size() == 1 && clips[0].file == "lost take.wav" && std::abs (clips[0].start - 5) < 1e-6 && std::abs (clips[0].duration - 1) < 0.001,
+               "the recovered take is on its track at its start time");
+        check (! folderOfCrash.getChildFile ("recording-in-progress.json").exists(), "the recovery marker is removed");
+        check (Project::fromJSON (folderOfCrash.getChildFile ("project.json").loadFileAsString(), error).tracks[0].clips.size() == 1 && error.isEmpty(),
+               "the recovered project is saved");
+        check (recovered.recoverTakes (folderOfCrash) == 0, "recovery doesn't repeat");
+    }
+
+   #if JUCE_WINDOWS
+    // M4A export through Media Foundation: stereo, same length and level as the WAV.
+    {
+        auto m4a = root.getChildFile ("Mix.m4a");
+        check (s.exportMix (m4a) && m4a.getSize() > 1000, "export M4A");
+        auto a = AudioData::load (m4a), w = AudioData::load (exportFile);
+        auto channels = a != nullptr ? a->buffer.getNumChannels() : 0;
+        check (channels == 2 && w != nullptr, "the M4A decodes as stereo (" + juce::String (channels) + " channels)");
+        if (channels > 0 && w != nullptr)
+        {
+            auto seconds = [] (const AudioData& d) { return d.buffer.getNumSamples() / d.rate; };
+            auto rms = [] (const AudioData& d) { return d.buffer.getRMSLevel (0, 0, d.buffer.getNumSamples()); };
+            auto lengthDiff = seconds (*a) - seconds (*w);
+            auto levelDb = db (rms (*a) / rms (*w));
+            check (std::abs (lengthDiff) < 0.05, "the M4A is as long as the WAV (" + juce::String (lengthDiff * 1000, 1) + " ms difference)");
+            check (std::abs (levelDb) < 1.0, "the M4A is as loud as the WAV (" + juce::String (levelDb, 2) + " dB)");
+        }
+    }
+   #endif
 
     root.deleteRecursively();
     log << (failures == 0 ? juce::String ("RESULT: PASS") : "RESULT: " + juce::String (failures) + " check(s) failed") << "\n";

@@ -36,7 +36,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: deps
-          key: ai-tools-v2-dfn-0.5.6-demucs-4edae49-eigen-dd8c71e-htdemucs4s
+          key: ai-tools-v3-dfn-0.5.6-demucs-4edae49-eigen-dd8c71e-htdemucs4s
 
       - name: Fetch AI tools
         shell: pwsh

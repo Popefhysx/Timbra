@@ -19,7 +19,7 @@ instead of −40 dB bells, which dipped the voice near the harmonics.
 | Need | Recommendation | Why |
 |---|---|---|
 | Language / framework | **C++17 with JUCE 8** (juce.com), built with CMake + Visual Studio 2022 | Industry standard for audio apps; gives audio I/O, an audio graph, DSP, file I/O and the UI in one library. Also builds for macOS later, if wanted. |
-| Audio driver | **ASIO** first, **WASAPI (exclusive or low-latency shared)** as fallback | ASIO gives ~5 ms round trip on a Behringer UMC22 with Behringer's free UMC driver installed. WASAPI works with no driver but with more latency. JUCE supports both; ASIO needs Steinberg's ASIO SDK (free, separate licence) at build time. |
+| Audio driver | **ASIO** first, **WASAPI (exclusive or low-latency shared)** as fallback | ASIO gives ~5 ms round trip on a Behringer UMC22 with Behringer's free UMC driver installed. WASAPI works with no driver but with more latency. JUCE supports both; JUCE 8 ships Steinberg's ASIO headers (GPLv3 option). |
 | FFT (Denoise) | `juce::dsp::FFT` or PFFFT/KissFFT | Replaces Apple's vDSP. |
 | Effects | `juce::dsp` (IIR filters, Compressor, NoiseGate, DelayLine, Reverb) or hand-written biquads | Replaces Apple's AU effects. Values to match are in §4. |
 | Settings | `juce::PropertiesFile` in `%APPDATA%\Timbra` | Replaces UserDefaults. |
@@ -33,9 +33,8 @@ effects chain take far more hand-written code. JUCE is recommended.
 ### Build on the PC (no CI)
 
 1. Install Visual Studio 2022 with "Desktop development with C++", plus CMake 3.22+.
-2. Get JUCE (git clone or zip) and, for ASIO, the Steinberg ASIO SDK.
-3. Use a `CMakeLists.txt` with `juce_add_gui_app(Timbra ...)`, and set `JUCE_ASIO=1` plus the ASIO
-   SDK include path.
+2. Get JUCE (git clone or zip); it includes the ASIO headers.
+3. Use a `CMakeLists.txt` with `juce_add_gui_app(Timbra ...)`, and set `JUCE_ASIO=1`.
 4. `cmake -B build -G "Visual Studio 17 2022"`, then `cmake --build build --config Release`. The .exe
    lands in `build/Timbra_artefacts/Release/`.
 5. To ship, run an installer tool (Inno Setup or WiX) over that folder. Code-sign the .exe if it
@@ -54,7 +53,7 @@ effects chain take far more hand-written code. JUCE is recommended.
 | `InputRecorder.swift` | Opens the input device, writes takes to WAV, live meters and waveform peaks | `AudioIODeviceCallback` input side + a disk-writer thread (`juce::AudioFormatWriter::ThreadedWriter`) |
 | `Monitor.swift` | Lock-free ring from the input callback to each strip's monitor source | Same idea: an SPSC ring (`juce::AbstractFifo`) |
 | `AudioDevices.swift` | Lists inputs and outputs, defaults, change notifications | `juce::AudioDeviceManager` + `ChangeListener` |
-| `Exporter.swift` | Offline render of the whole mix to WAV/M4A; waveform peaks | Same Strip code run faster than real time; WAV via `WavAudioFormat`; M4A via Windows Media Foundation (`WindowsMediaAudioFormat`) or skip it |
+| `Exporter.swift` | Offline render of the whole mix to WAV/M4A; waveform peaks | Same Strip code run faster than real time; WAV via `WavAudioFormat`; M4A via a Windows Media Foundation sink writer (JUCE has no AAC writer; AAC-LC at 192 kbit/s, the most Media Foundation's stereo encoder offers, where the Mac uses 256) |
 | `Importer.swift` | Converts WAV/AIFF/MP3/M4A/CAF/FLAC to 48 kHz WAV | `AudioFormatManager::registerBasicFormats()` + `juce::ResamplingAudioSource`/`LagrangeInterpolator` |
 | `Denoise.swift` | Noise-print spectral noise reduction (§5) | Port the algorithm exactly; it's plain maths |
 | `VoiceClean.swift`, `Enhance.swift`, `ProcessSheet.swift` | Voice Clean, Enhance + volume, and the Clean Up & Enhance window (§5) | DeepFilterNet's Windows .exe as a child process; port Enhance's DSP exactly |

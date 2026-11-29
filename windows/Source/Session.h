@@ -2,8 +2,11 @@
 // the project, undo, selection, files, transport and recording. The UI only calls this.
 #pragma once
 #include "Engine.h"
+#include "Plugins.h"
 #include "Cleanup.h"
 #include "Stems.h"
+#include "Recovery.h"
+#include "Shortcuts.h"
 #include <set>
 
 namespace timbra
@@ -17,7 +20,7 @@ struct ClipRef
     bool operator== (const ClipRef& o) const { return track == o.track && clip == o.clip; }
 };
 
-class Session : public juce::ChangeBroadcaster
+class Session : public juce::ChangeBroadcaster, private juce::Timer
 {
 public:
     explicit Session (bool openDevices = true);
@@ -25,6 +28,8 @@ public:
 
     Engine engine;
     std::unique_ptr<juce::PropertiesFile> settings;
+    std::unique_ptr<PluginRack> plugins;
+    Shortcuts shortcuts { *settings };
 
     // Project and edits
     const Project& project() const { return proj; }
@@ -65,6 +70,13 @@ public:
     const AudioMap& audio() const { return audioMap; }
     void loadAudio (const juce::String& file);
 
+    // Master plugins (saved in the project) and Also Send To (a setting of this computer)
+    void addPlugin (const juce::PluginDescription& plugin);
+    void removePlugin (const juce::String& id);
+    void setPluginBypass (const juce::String& id, bool bypass);
+    void movePlugin (const juce::String& id, int by);
+    void setSendDevice (const juce::String& name);
+
     // Tracks and clips
     void addTrack();
     void removeTrack (const juce::String& id);
@@ -82,12 +94,17 @@ public:
     double position() const { return engine.position(); }
     bool isPlaying() const { return engine.isPlaying(); }
     void toggleLoop() { toggle (&Project::loopEnabled); }
+    void toggleListen();                       // the Mon button of the target track
+    void perform (ShortcutAction);
 
     // Recording
     void toggleRecord();
     bool isRecording() const { return engine.isRecording(); }
     bool inputOff = false;
     void toggleInput();
+    /// After a crash or power loss mid-take: opens that project, repairs the half-written WAVs and
+    /// puts them back on their tracks. Returns how many came back.
+    int recoverTakes (const juce::File& projectFolder);
 
     // Clean-up (non-destructive: works from the original recording, which is always kept)
     enum class QuickFix { cleanVoice, removeHiss, louder };
@@ -130,7 +147,14 @@ private:
     juce::ThreadPool loader { 2 };
 
     void publish();
-    void finishTakes (std::vector<Engine::TakeResult> results);
+    void editPlugins (const std::function<void (std::vector<PluginEntry>&)>& change);
+    /// Writes each loaded plugin's current settings into the project (they live in the plugin, not the model).
+    void captureMasterState();
+    /// Renders the whole mix through fresh instances of the master plugins; returns the ones that couldn't load.
+    juce::StringArray renderMaster (const AudioMap& audio, const std::function<void (const juce::AudioBuffer<float>&, int)>& sink);
+    const bool live;                           // the real app, not a self-test copy: it remembers take recovery in the settings
+    int finishTakes (std::vector<Engine::TakeResult> results);     // returns how many takes were added
+    void timerCallback() override;             // while recording: stops the take if the disk is nearly full
     static void carve (Track& t, double start, double end);
     std::vector<const Clip*> silenceTargets (const ClipRef& ref, const SilenceSettings& s) const;
     static bool convertTo48k (const juce::File& file, juce::String& error);

@@ -71,3 +71,16 @@ The Windows version (`windows/`) is built with JUCE 8 (https://juce.com,
 https://github.com/juce-framework/JUCE), used under the GNU AGPLv3, which is why Timbra is licensed
 under the AGPLv3.
 
+JUCE includes the Steinberg VST3 SDK (version 3.8, MIT licence, Copyright Steinberg Media
+Technologies GmbH), which the Windows version uses to host VST3 plugins on the master output.
+VST is a trademark of Steinberg Media Technologies GmbH.
+
+
+## ASIO (Windows version)
+
+The Windows version talks to ASIO audio drivers through the Steinberg ASIO SDK headers that ship
+with JUCE (`juce_audio_devices/native/asio`, (c) 2025 Steinberg Media Technologies GmbH). They are
+dual-licensed, and Timbra uses them under the GNU General Public License v3 option, which is
+compatible with Timbra's AGPLv3.
+
+ASIO is a trademark of Steinberg Media Technologies GmbH.

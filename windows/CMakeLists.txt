@@ -34,10 +34,17 @@ target_sources(Timbra PRIVATE
     Source/Model.cpp
     Source/Strip.cpp
     Source/Engine.cpp
+    Source/Plugins.cpp
+    Source/SendOutput.cpp
     Source/Session.cpp
+    Source/Shortcuts.cpp
+    Source/Recovery.cpp
+    Source/Export.cpp
+    Source/MediaFoundation.cpp
     Source/Cleanup.cpp
     Source/Stems.cpp
     Source/Dialogs.cpp
+    Source/MasterMenus.cpp
     Source/MainComponent.cpp
     Source/SelfTest.cpp)
 
@@ -47,13 +54,17 @@ target_compile_definitions(Timbra PRIVATE
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:Timbra,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:Timbra,JUCE_VERSION>"
     JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_PLUGINHOST_AU=$<BOOL:${APPLE}>
     JUCE_WASAPI=1
     JUCE_DIRECTSOUND=1
+    JUCE_ASIO=1
     JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_MODAL_LOOPS_PERMITTED=1)
 
 target_link_libraries(Timbra
     PRIVATE
+        juce::juce_audio_processors
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_gui_extra
@@ -61,6 +72,11 @@ target_link_libraries(Timbra
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# M4A export uses Windows Media Foundation (Source/MediaFoundation.cpp).
+if(WIN32)
+    target_link_libraries(Timbra PRIVATE mfplat mfreadwrite mfuuid)
+endif()
 
 # Split Stems: the recorder-stems tool (Tools/stems/recorder_stems.cpp on demucs.cpp + Eigen),
 # built next to Timbra when TIMBRA_DEMUCS_DIR points at a demucs.cpp checkout with Eigen in

@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "Export.h"
 #include <set>
 
 namespace timbra
@@ -32,19 +33,31 @@ bool sameApartFromLiveState (const Project& a, Project b)
     takeLiveState (b, a);
     return a.toJSON() == b.toJSON();
 }
-} // namespace
 
-Session::Session (bool openDevices)
+std::unique_ptr<juce::PropertiesFile> openSettings()
 {
     juce::PropertiesFile::Options o;
     o.applicationName = "Timbra";
     o.filenameSuffix = ".settings";
     o.folderName = "Timbra";
     o.osxLibrarySubFolder = "Application Support";
-    settings = std::make_unique<juce::PropertiesFile> (o);
+    return std::make_unique<juce::PropertiesFile> (o);
+}
+} // namespace
+
+Session::Session (bool openDevices) : settings (openSettings()), live (openDevices)
+{
     dark = settings->getBoolValue ("dark", false);
     showInspector = settings->getBoolValue ("showInspector", true);
     inputOff = settings->getBoolValue ("inputOff", false);
+
+    auto cache = settings->getFile().getSiblingFile ("plugins.xml");
+    plugins = std::make_unique<PluginRack> (cache);
+    plugins->rate = [this] { auto r = engine.deviceRate(); return r > 0 ? r : kRate; };
+    plugins->onProblem = [this] (const juce::String& message) { tell (message); };
+    plugins->onChange = [this] { publish(); };
+    shortcuts.onChange = [this] { sendChangeMessage(); };
+    engine.onSendError = [this] (const juce::String& message) { tell ("Also Send To stopped (" + message + ")."); };
 
     newProject();
     if (openDevices)
@@ -52,7 +65,15 @@ Session::Session (bool openDevices)
         auto saved = settings->getXmlValue ("audioDevice");
         auto error = engine.openDevices (saved.get());
         if (error.isNotEmpty()) problem = "Couldn't open the audio device: " + error;
+        setSendDevice (settings->getValue ("sendDevice"));
+        if (! cache.existsAsFile()) plugins->scan();
     }
+    if (live)
+        if (auto pending = Recovery::pendingFolder (*settings); pending != juce::File())
+        {
+            recoverTakes (pending);
+            Recovery::end (pending, settings.get());     // also when there was nothing left to recover
+        }
 }
 
 Session::~Session()
@@ -82,7 +103,7 @@ juce::String Session::title() const
 
 void Session::publish()
 {
-    engine.publish (proj, audioMap);
+    engine.publish (proj, audioMap, plugins->sync (PluginEntry::hosted (proj.masterPlugins)));
     sendChangeMessage();
 }
 
@@ -116,9 +137,9 @@ void Session::undo()
 {
     if (! canUndo()) return;
     redoStack.push_back (proj);
-    auto live = proj;
+    auto before = proj;
     proj = undoStack.back();
-    takeLiveState (proj, live);
+    takeLiveState (proj, before);
     undoStack.pop_back();
     lastEdit = 0;
     publish();
@@ -128,9 +149,9 @@ void Session::redo()
 {
     if (! canRedo()) return;
     undoStack.push_back (proj);
-    auto live = proj;
+    auto before = proj;
     proj = redoStack.back();
-    takeLiveState (proj, live);
+    takeLiveState (proj, before);
     redoStack.pop_back();
     lastEdit = 0;
     publish();
@@ -222,6 +243,7 @@ void Session::loadAudio (const juce::String& file)
 
 bool Session::save()
 {
+    captureMasterState();
     if (folder == juce::File())
     {
         folder = projectsRoot().getChildFile ("Untitled " + stamp());
@@ -318,7 +340,7 @@ void Session::importAudio (const juce::Array<juce::File>& files, const juce::Str
         }
     }, true);
     if (! failed.isEmpty())
-        tell ("Couldn't import " + failed.joinIntoString (", ") + ". Timbra reads WAV, AIFF, FLAC, OGG and MP3.");
+        tell ("Couldn't import " + failed.joinIntoString (", ") + ". Timbra reads WAV, AIFF, FLAC, OGG, MP3" + (m4aSupported ? juce::String (" and M4A.") : juce::String (".")));
     save();
 }
 
@@ -331,13 +353,71 @@ bool Session::exportMix (const juce::File& file)
     for (auto& t : proj.tracks)
         for (auto& c : t.clips)
             if (all.count (c.file) == 0) all[c.file] = AudioData::load (audioFolder().getChildFile (c.file));
-    auto w = makeWavWriter (file, kRate, 2);
+    auto w = makeExportWriter (file);
     if (w == nullptr) { tell ("Can't write " + file.getFullPathName()); return false; }
-    bool reverb = false;
-    for (auto& t : proj.tracks) reverb = reverb || (t.reverb.enabled && proj.isAudible (t));
-    Engine::render (proj, all, 0, proj.duration() + (reverb ? 3.0 : 0.05),
-                    [&] (const juce::AudioBuffer<float>& b, int n) { w->writeFromAudioSampleBuffer (b, 0, n); });
+    auto skipped = renderMaster (all, [&] (const juce::AudioBuffer<float>& b, int n) { w->writeFromAudioSampleBuffer (b, 0, n); });
+    if (! skipped.isEmpty()) tell ("Exported without " + skipped.joinIntoString (", ") + " (couldn't load).");
     return true;
+}
+
+juce::StringArray Session::renderMaster (const AudioMap& audio, const std::function<void (const juce::AudioBuffer<float>&, int)>& sink)
+{
+    captureMasterState();
+    juce::StringArray skipped;
+    auto chain = plugins->forExport (PluginEntry::hosted (proj.masterPlugins), skipped);
+    Engine::render (proj, audio, 0, Engine::exportLength (proj, chain.get()), sink, chain.get());
+    return skipped;
+}
+
+// MARK: master plugins and Also Send To
+
+void Session::captureMasterState()
+{
+    auto hosted = PluginEntry::hosted (proj.masterPlugins);
+    if (! hosted.empty()) proj.masterPlugins = PluginEntry::replaceHosted (proj.masterPlugins, plugins->withState (hosted));
+}
+
+void Session::editPlugins (const std::function<void (std::vector<PluginEntry>&)>& change)
+{
+    captureMasterState();   // so undoing a removal brings the plugin back as it was
+    edit ([&] (Project& p)
+    {
+        auto list = PluginEntry::hosted (p.masterPlugins);
+        change (list);
+        p.masterPlugins = PluginEntry::replaceHosted (p.masterPlugins, list);
+    }, true);
+}
+
+void Session::addPlugin (const juce::PluginDescription& plugin)
+{
+    editPlugins ([&] (auto& list) { if (list.size() < PluginEntry::maxCount) list.push_back (PluginEntry::make (plugin)); });
+}
+
+void Session::removePlugin (const juce::String& id)
+{
+    editPlugins ([&] (auto& list) { list.erase (std::remove_if (list.begin(), list.end(), [&] (auto& e) { return e.id == id; }), list.end()); });
+}
+
+void Session::setPluginBypass (const juce::String& id, bool bypass)
+{
+    editPlugins ([&] (auto& list) { for (auto& e : list) if (e.id == id) e.bypass = bypass; });
+}
+
+void Session::movePlugin (const juce::String& id, int by)
+{
+    editPlugins ([&] (auto& list)
+    {
+        auto it = std::find_if (list.begin(), list.end(), [&] (auto& e) { return e.id == id; });
+        auto to = (int) (it - list.begin()) + by;
+        if (it != list.end() && to >= 0 && to < (int) list.size()) std::iter_swap (it, list.begin() + to);
+    });
+}
+
+void Session::setSendDevice (const juce::String& name)
+{
+    settings->setValue ("sendDevice", name);
+    auto error = engine.openSend (name);
+    if (error.isNotEmpty()) tell (error); else sendChangeMessage();
 }
 
 // MARK: tracks and clips
@@ -467,7 +547,9 @@ void Session::toggleRecord()
 {
     if (isRecording())
     {
+        stopTimer();
         finishTakes (engine.stopRecording());
+        Recovery::end (folder, live ? settings.get() : nullptr);     // only once the takes are in the saved project
         return;
     }
     workspace = Workspace::record;
@@ -475,8 +557,7 @@ void Session::toggleRecord()
     if (folder == juce::File() && ! save()) return;
     auto audio = audioFolder();
     audio.createDirectory();
-    // Keep 300 MB free; stop if the disk fills.
-    if (audio.getBytesFreeOnVolume() < 300'000'000) { tell ("The disk is too full to record."); return; }
+    int channels = 0;
     for (auto& t : proj.tracks)
     {
         if (! t.armed) continue;
@@ -484,13 +565,43 @@ void Session::toggleRecord()
         r.trackId = t.id;
         if (t.stereo) r.channels = { 0, 1 }; else r.channels = { t.inputChannel };
         r.file = audio.getChildFile (safe (t.name) + " " + stamp() + ".wav");
+        channels += (int) r.channels.size();
         requests.push_back (r);
     }
     if (requests.empty()) { tell ("Arm a track (the round button on the track) to record."); return; }
+    auto freeBytes = audio.getBytesFreeOnVolume();
+    if (! DiskLimits::canStart (freeBytes, channels))
+    {
+        tell ("Your disk is nearly full (" + juce::File::descriptionOfSizeInBytes (freeBytes) + " free). Free some space first.");
+        return;
+    }
     if (inputOff) { inputOff = false; settings->setValue ("inputOff", false); }
     auto error = engine.startRecording (requests, position(), proj.countIn, proj.barLength());
-    if (error.isNotEmpty()) tell (error);
-    sendChangeMessage();
+    if (error.isNotEmpty()) { tell (error); return; }
+    std::vector<Recovery::Take> pending;
+    for (auto& r : requests) pending.push_back ({ r.trackId, r.file.getFileName(), engine.recordStart() });
+    Recovery::begin (folder, pending, live ? settings.get() : nullptr);
+    startTimer (1000);
+    if (DiskLimits::shouldWarn (freeBytes, channels))
+        tell ("Only about " + juce::String ((int) DiskLimits::minutesLeft (freeBytes, channels)) + " minutes of recording space are left on this disk.");
+    else sendChangeMessage();
+}
+
+void Session::timerCallback()
+{
+    if (! isRecording()) { stopTimer(); return; }
+    if (! DiskLimits::mustStop (folder.getBytesFreeOnVolume())) return;
+    toggleRecord();
+    tell ("Recording stopped because the disk is almost full. Everything up to that point was kept.");
+}
+
+void Session::toggleListen()
+{
+    if (auto* t = targetTrack())
+    {
+        auto id = t->id;
+        editTrack (id, [] (Track& x) { x.monitor = ! x.monitor; });
+    }
 }
 
 void Session::carve (Track& t, double start, double end)
@@ -505,10 +616,11 @@ void Session::carve (Track& t, double start, double end)
     t.clips = out;
 }
 
-void Session::finishTakes (std::vector<Engine::TakeResult> results)
+int Session::finishTakes (std::vector<Engine::TakeResult> results)
 {
     auto latency = engine.latencySeconds();
     juce::StringArray problems;
+    int added = 0;
     edit ([&] (Project& p)
     {
         for (auto& r : results)
@@ -531,11 +643,38 @@ void Session::finishTakes (std::vector<Engine::TakeResult> results)
             carve (p.tracks[(size_t) ti], c.start, c.end());
             p.tracks[(size_t) ti].clips.push_back (c);
             audioMap[c.file] = data;
+            ++added;
         }
     }, true);
     save();
     if (! problems.isEmpty()) tell (problems.joinIntoString ("; "));
     sendChangeMessage();
+    return added;
+}
+
+int Session::recoverTakes (const juce::File& projectFolder)
+{
+    auto pending = Recovery::read (projectFolder);
+    if (pending.empty() || ! open (projectFolder)) { Recovery::end (projectFolder, nullptr); return 0; }
+    isUntitled = projectFolder.getParentDirectory() == projectsRoot() && projectFolder.getFileName().startsWith ("Untitled");
+    std::vector<Engine::TakeResult> results;
+    for (auto& t : pending)
+    {
+        auto file = audioFolder().getChildFile (t.file);
+        auto alreadyThere = [&] { for (auto& tr : proj.tracks) for (auto& c : tr.clips) if (c.file == t.file) return true; return false; };
+        if (! file.existsAsFile() || alreadyThere()) continue;
+        Recovery::repairWav (file);
+        results.push_back ({ t.trackId, file, t.start, {} });
+    }
+    edit ([&] (Project& p)
+    {
+        for (auto& r : results)
+            if (p.indexOf (r.trackId) < 0) { Track t; t.id = r.trackId; t.name = "Recovered take"; p.tracks.push_back (t); }
+    }, true);
+    auto recovered = finishTakes (results);
+    Recovery::end (projectFolder, nullptr);
+    if (recovered > 0) tell ("Timbra was closed while recording. Recovered " + juce::String (recovered) + (recovered == 1 ? " take" : " takes") + " from that recording.");
+    return recovered;
 }
 } // namespace timbra
 
